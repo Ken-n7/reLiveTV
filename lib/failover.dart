@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'catalog.dart';
 
 /// Order to try a channel's sources: playable-here first (not geo-blocked), 24/7
@@ -66,3 +68,26 @@ class Failover {
     attempt = 1;
   }
 }
+
+/// mpv's `demuxer-cache-state` (JSON) → the stretch of the broadcast kept on this
+/// device that contains [pos]: what the viewer can seek within. Null when unknown.
+(Duration, Duration)? seekableRange(String cacheState, Duration pos) {
+  Duration d(Object? v) => Duration(microseconds: ((v as num) * 1e6).round());
+  try {
+    final ranges = [
+      for (final r in (jsonDecode(cacheState) as Map)['seekable-ranges'] as List) (d((r as Map)['start']), d(r['end'])),
+    ];
+    if (ranges.isEmpty) return null;
+    return ranges.firstWhere((r) => r.$1 <= pos && pos <= r.$2, orElse: () => ranges.last);
+  } catch (_) {
+    return null;
+  }
+}
+
+/// "-1:05" / "-1:02:03": how far behind the live broadcast.
+String behindLabel(Duration d) {
+  String two(int n) => n.toString().padLeft(2, '0');
+  final h = d.inHours, m = d.inMinutes % 60, s = d.inSeconds % 60;
+  return h > 0 ? '-$h:${two(m)}:${two(s)}' : '-$m:${two(s)}';
+}
+

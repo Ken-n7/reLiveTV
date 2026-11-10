@@ -41,6 +41,9 @@ Each release includes a `SHA256SUMS` file for checking the downloads.
   next source is tried, so a slow first response isn't treated as dead.
 - **YouTube-style player**: mini player you can browse around with, quality
   picker, fullscreen, keyboard shortcuts on desktop (Space/K, M, F, I, arrows).
+- **Pause and rewind live TV**: pause, drag the bar back or press Left/J to
+  re-watch the last few minutes; the player shows how far behind you are and
+  stays there until you seek forward or tap GO LIVE (Right/L, End).
 - **Background play** (off by default): picture-in-picture and a playback
   notification on Android.
 - **Light on battery and data**: the channel list is saved on the device and

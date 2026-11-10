@@ -58,4 +58,16 @@ void main() {
     expect(pushRecent(['a', 'b', 'c'], 'b'), ['b', 'a', 'c']);
     expect(pushRecent(['a', 'b', 'c'], 'd', max: 3), ['d', 'a', 'b']);
   });
+
+  test('rewind window comes from the player cache state', () {
+    const state = '{"cache-end":15.4,"seekable-ranges":[{"start":0.085333,"end":14.166811}]}';
+    final r = seekableRange(state, const Duration(seconds: 5))!;
+    expect(r.$1.inMilliseconds, 85);
+    expect(r.$2.inMilliseconds, 14166);
+    expect(seekableRange('{"seekable-ranges":[{"start":0,"end":4},{"start":9,"end":20}]}', const Duration(seconds: 10))!.$1.inSeconds, 9);
+    expect(seekableRange('', Duration.zero), isNull);
+    expect(seekableRange('{"seekable-ranges":[]}', Duration.zero), isNull);
+    expect(behindLabel(const Duration(seconds: 65)), '-1:05');
+    expect(behindLabel(const Duration(hours: 1, minutes: 2, seconds: 3)), '-1:02:03');
+  });
 }

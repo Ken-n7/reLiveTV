@@ -51,6 +51,66 @@ class Playback extends ChangeNotifier {
     if (next != null) play(next);
   }
 
+  // --- time shift, like a YouTube live stream: pausing, rewinding or a stall leaves the
+  // viewer behind the broadcast; they stay there until they seek forward or go live.
+  // The live edge is a clock: where playback started, plus the time gone by since.
+  DateTime? _edgeAt;
+  Duration _edgePos = Duration.zero;
+  int _steady = 0; // seconds of smooth playback since the stream opened
+  static const _settled = 5; // until then it is still starting up: stutters there are not "behind"
+
+  /// What can be seeked within: the part of the broadcast still held on this device.
+  Duration rewindStart = Duration.zero, _cacheEnd = Duration.zero;
+  static const _liveSlack = Duration(seconds: 5); // this close to the edge counts as live
+
+  /// Where "now" is, as a playback position.
+  Duration get liveEdge => _edgeAt == null ? player.state.position : _edgePos + DateTime.now().difference(_edgeAt!);
+
+  /// How far behind the broadcast the picture is.
+  Duration get behind {
+    final b = liveEdge - player.state.position;
+    return b.isNegative ? Duration.zero : b;
+  }
+
+  bool get atLive => behind < _liveSlack;
+
+  void seekTo(Duration t) {
+    if (channel == null || _edgeAt == null) return;
+    if (t >= liveEdge - _liveSlack) return goLive();
+    player.seek(t < rewindStart ? rewindStart : (t > _cacheEnd ? _cacheEnd : t));
+  }
+
+  void seekBy(Duration d) => seekTo(player.state.position + d);
+
+  /// Catches up with the broadcast: a seek when that part is already downloaded,
+  /// otherwise (long pause, slow connection) rejoins the stream.
+  void goLive() {
+    if (channel == null || _edgeAt == null) return;
+    final edge = liveEdge;
+    if (_cacheEnd >= edge - _liveSlack) {
+      final safe = _cacheEnd - const Duration(seconds: 1);
+      final target = edge < safe ? edge : safe;
+      // as live as this connection gets: the clock restarts here, so the badge says LIVE
+      _edgeAt = DateTime.now();
+      _edgePos = target;
+      player.seek(target);
+      player.play();
+    } else {
+      _retry?.cancel();
+      _open(streamIndex, PlayStatus.connecting);
+    }
+  }
+
+  Future<void> _readCache() async {
+    final native = player.platform;
+    if (native is! NativePlayer) return;
+    final url = channel?.streams[streamIndex].url;
+    final r = seekableRange(await native.getProperty('demuxer-cache-state'), player.state.position);
+    if (r == null || channel?.streams[streamIndex].url != url) return; // changed stream meanwhile
+    rewindStart = r.$1;
+    _cacheEnd = r.$2;
+  }
+
   Failover? _failover;
   Timer? _watchdog, _retry;
   Duration _lastPos = Duration.zero, _lastBuf = Duration.zero;
@@ -72,6 +132,11 @@ class Playback extends ChangeNotifier {
       // highest — saves data and battery, and starts on slow connections. Quality menu still offers all.
       // TVs are on mains power and a big screen: no cap.
       if (Platform.isAndroid && !isTv) native.setProperty('hls-bitrate', '2500000');
+      // rewind: how much already-played broadcast is kept (in memory) to seek back into.
+      // 64 MiB ≈ 3–4 min at a phone's 2.5 Mbit/s; desktops get more for their higher bitrates.
+      // ponytail: RAM-bound, so minutes not hours; point mpv's cache-on-disk at the cache dir for a longer window
+      final backMiB = Platform.isAndroid ? (isTv ? 96 : 64) : 256;
+      native.setProperty('demuxer-max-back-bytes', '${backMiB << 20}');
     }
     // mpv also reports non-fatal errors (a bad segment, a subtitle track): note it, let the watchdog decide
     player.stream.error.listen((_) => _hadError = true);
@@ -125,6 +190,9 @@ class Playback extends ChangeNotifier {
     _lastPos = player.state.position;
     _lastBuf = Duration.zero;
     _lastProgress = DateTime.now();
+    _edgeAt = null; // a newly opened stream starts at the broadcast's edge
+    _steady = 0;
+    rewindStart = _cacheEnd = Duration.zero;
     notifyListeners();
     player.open(Media(s.url, httpHeaders: s.headers));
     _watchdog ??= Timer.periodic(const Duration(seconds: 1), (_) => _tick());
@@ -139,7 +207,16 @@ class Playback extends ChangeNotifier {
   void _tick() {
     if (_suspended || (_retry?.isActive ?? false)) return; // backgrounded, or waiting before the next attempt
     final pos = player.state.position;
+    if (_started) unawaited(_readCache());
     if (pos > Duration.zero && pos != _lastPos && player.state.playing) {
+      // many streams show a first picture and then buffer for a while: the clock starts
+      // once playback runs smoothly. Later, getting ahead of the clock (the stream skipped
+      // forward) also means this is live.
+      if (_steady < _settled) _steady = pos - _lastPos > const Duration(milliseconds: 500) ? _steady + 1 : 0;
+      if (_steady < _settled || pos > liveEdge) {
+        _edgeAt = DateTime.now();
+        _edgePos = pos;
+      }
       _lastPos = pos;
       _lastProgress = DateTime.now();
       if (status != PlayStatus.playing) {
@@ -324,6 +401,115 @@ class LiveBadge extends StatelessWidget {
       style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.black),
     ),
   );
+}
+
+/// Live TV's seek bar, as on a YouTube live stream: the LIVE badge, and once there is
+/// something to rewind into, a bar from the oldest picture still on this device to now.
+/// Behind the broadcast the badge turns grey, shows the delay, and a tap catches up.
+class DvrBar extends StatefulWidget {
+  const DvrBar({super.key});
+  @override
+  State<DvrBar> createState() => _DvrBarState();
+}
+
+class _DvrBarState extends State<DvrBar> {
+  // the delay grows while paused, when the player reports nothing: tick on our own
+  late final Timer _tick = Timer.periodic(const Duration(milliseconds: 500), (_) => setState(() {}));
+  double? _drag; // 0..1 while the thumb is held
+
+  @override
+  void initState() {
+    super.initState();
+    _tick;
+  }
+
+  @override
+  void dispose() {
+    _tick.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final start = playback.rewindStart, edge = playback.liveEdge;
+    final span = (edge - start).inMilliseconds;
+    final usable = playback.status == PlayStatus.playing && span >= 10000;
+    Duration at(double v) => start + Duration(milliseconds: (span * v).round());
+    final value = _drag ?? (usable ? ((playback.player.state.position - start).inMilliseconds / span).clamp(0.0, 1.0) : 1.0);
+    final behind = _drag == null ? playback.behind : edge - at(_drag!);
+    final live = !usable || (_drag == null ? playback.atLive : _drag! >= 1);
+    return Row(
+      children: [
+        if (live)
+          const LiveBadge()
+        else
+          Semantics(
+            button: true,
+            label: 'Go to live, ${behind.inSeconds} seconds behind',
+            excludeSemantics: true,
+            child: InkWell(
+              onTap: playback.goLive,
+              borderRadius: BorderRadius.circular(3),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    margin: const EdgeInsets.only(left: 8),
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    decoration: BoxDecoration(color: Colors.white24, borderRadius: BorderRadius.circular(3)),
+                    child: const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          'GO LIVE',
+                          style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.white),
+                        ),
+                        Icon(Icons.skip_next, size: 14, color: Colors.white),
+                      ],
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    child: Text(
+                      behindLabel(behind),
+                      style: const TextStyle(fontSize: 12, color: Colors.white, fontFeatures: [FontFeature.tabularFigures()]),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        Expanded(
+          child: !usable
+              ? const SizedBox.shrink()
+              // keyboard and remotes seek with the arrow keys (10 s steps), not by focusing the bar
+              : ExcludeFocus(
+                  child: SliderTheme(
+                    data: SliderThemeData(
+                      trackHeight: 3,
+                      activeTrackColor: Colors.white,
+                      inactiveTrackColor: Colors.white24,
+                      thumbColor: Colors.white,
+                      overlayColor: Colors.white24,
+                      thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
+                      overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
+                    ),
+                    child: Slider(
+                      value: value,
+                      semanticFormatterCallback: (v) => v >= 1 ? 'Live' : '${(edge - at(v)).inSeconds} seconds behind live',
+                      onChangeStart: (v) => setState(() => _drag = v),
+                      onChanged: (v) => setState(() => _drag = v),
+                      onChangeEnd: (v) {
+                        playback.seekTo(at(v));
+                        setState(() => _drag = null);
+                      },
+                    ),
+                  ),
+                ),
+        ),
+      ],
+    );
+  }
 }
 
 void showQualitySheet() {
@@ -548,8 +734,7 @@ class _PlayerPageState extends State<PlayerPage> {
         const Spacer(flex: 2),
       ],
       bottomButtonBar: [
-        const LiveBadge(),
-        const Spacer(),
+        const Expanded(child: DvrBar()),
         if (canTheater) // tablets held sideways
           MaterialCustomButton(
             icon: Icon(theater.value ? Icons.width_normal_outlined : Icons.width_wide_outlined, semanticLabel: 'Theater mode'),
@@ -558,7 +743,7 @@ class _PlayerPageState extends State<PlayerPage> {
         const MaterialFullscreenButton(),
       ],
     );
-    final mobileFull = mobile.copyWith(topButtonBar: [const Spacer(), gear], bottomButtonBar: const [LiveBadge(), Spacer(), MaterialFullscreenButton()]);
+    final mobileFull = mobile.copyWith(topButtonBar: [const Spacer(), gear], bottomButtonBar: const [Expanded(child: DvrBar()), MaterialFullscreenButton()]);
 
     final surf = [
       if (playback.canStep) ...[
@@ -586,8 +771,7 @@ class _PlayerPageState extends State<PlayerPage> {
         const MaterialDesktopPlayOrPauseButton(),
         ...surf,
         const MaterialDesktopVolumeButton(),
-        const LiveBadge(),
-        const Spacer(),
+        const Expanded(child: DvrBar()),
         MaterialDesktopCustomButton(
           icon: const Icon(Icons.settings_outlined, semanticLabel: 'Quality'),
           onPressed: showQualitySheet,
@@ -603,8 +787,12 @@ class _PlayerPageState extends State<PlayerPage> {
           ),
         const MaterialDesktopFullscreenButton(),
       ],
-      // YouTube keys, minus seeking
+      // YouTube keys
       keyboardShortcuts: {
+        // rewind / catch up in 10 s steps; End jumps to live
+        for (final k in [LogicalKeyboardKey.arrowLeft, LogicalKeyboardKey.keyJ, LogicalKeyboardKey.mediaRewind]) SingleActivator(k): () => playback.seekBy(const Duration(seconds: -10)),
+        for (final k in [LogicalKeyboardKey.arrowRight, LogicalKeyboardKey.keyL, LogicalKeyboardKey.mediaFastForward]) SingleActivator(k): () => playback.seekBy(const Duration(seconds: 10)),
+        const SingleActivator(LogicalKeyboardKey.end): playback.goLive,
         const SingleActivator(LogicalKeyboardKey.space): () => playback.player.playOrPause(),
         const SingleActivator(LogicalKeyboardKey.keyK): () => playback.player.playOrPause(),
         const SingleActivator(LogicalKeyboardKey.mediaPlayPause): () => playback.player.playOrPause(),
@@ -636,8 +824,7 @@ class _PlayerPageState extends State<PlayerPage> {
         const MaterialDesktopPlayOrPauseButton(),
         ...surf,
         const MaterialDesktopVolumeButton(),
-        const LiveBadge(),
-        const Spacer(),
+        const Expanded(child: DvrBar()),
         const MaterialDesktopFullscreenButton(),
       ],
     );
