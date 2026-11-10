@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
@@ -110,6 +111,7 @@ Future<void> main() async {
   initPlatform();
   await detectTv();
   unawaited(schedules.cleanUp().then((_) {}, onError: (_) {})); // drop schedules that ran out
+  unawaited(logos.cleanUp().then((_) {}, onError: (_) {})); // and logos older than a month
   // quiet daily check for a newer release (never blocks or nags; failures are ignored)
   unawaited(updates.check(appVersion).then((_) {}, onError: (_) {}));
   runApp(
@@ -166,6 +168,7 @@ void _followRenames() {
   if (next.length == saved.value.length && next.containsAll(saved.value)) return;
   saved.value = next;
   prefs.setStringList('saved', next.toList());
+  recent.value = [for (final k in recent.value) renames[k] ?? k];
 }
 
 class HomePage extends StatefulWidget {
@@ -321,21 +324,37 @@ class MyListScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Wordmark(), actions: const [SettingsButton()]),
-      body: ValueListenableBuilder(
-        valueListenable: saved,
-        builder: (context, keys, _) {
+      body: ListenableBuilder(
+        listenable: Listenable.merge([saved, recent]),
+        builder: (context, _) {
           // ponytail: saved channels whose streams have all died drop out silently
-          final mine = cat.channels.where((c) => keys.contains(c.key)).toList();
-          if (mine.isEmpty) return FadeSlideIn(child: _EmptyList(onDiscover));
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Padding(
-                padding: EdgeInsets.fromLTRB(16, 8, 16, 0),
-                child: Text('My List', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
-              ),
-              Expanded(child: CardGrid(mine, stagger: true)),
-            ],
+          final mine = cat.channels.where((c) => saved.value.contains(c.key)).toList();
+          final byKey = {for (final c in cat.channels) c.key: c};
+          final watched = [for (final k in recent.value) ?byKey[k]];
+          if (mine.isEmpty && watched.isEmpty) return FadeSlideIn(child: _EmptyList(onDiscover));
+          final recentRow = watched.isEmpty ? null : ChannelRow('Recently watched', watched);
+          if (mine.isEmpty) {
+            return Column(
+              children: [
+                ?recentRow,
+                Expanded(child: _EmptyList(onDiscover)),
+              ],
+            );
+          }
+          return CardGrid(
+            mine,
+            stagger: true,
+            // scrolls away with the grid, so a short (landscape) screen keeps room for the list
+            header: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                ?recentRow,
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(16, 8, 16, 0),
+                  child: Text('My List', style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
+                ),
+              ],
+            ),
           );
         },
       ),
@@ -382,13 +401,37 @@ class _EmptyList extends StatelessWidget {
   }
 }
 
+/// A channel logo, read from the device after its first download ([logos]).
+class Logo extends StatelessWidget {
+  final String url;
+  final Widget fallback; // while it can't be shown
+  const Logo(this.url, {super.key, required this.fallback});
+
+  Widget _image(File f) => Image.file(f, fit: BoxFit.contain, cacheWidth: 360, frameBuilder: fadeInFrame, errorBuilder: (_, _, _) => fallback);
+
+  @override
+  Widget build(BuildContext context) {
+    final known = logos.known(url);
+    if (known != null) return _image(known);
+    return FutureBuilder(
+      future: logos.get(url),
+      builder: (_, snap) => switch (snap) {
+        AsyncSnapshot(:final data?) => _image(data),
+        AsyncSnapshot(connectionState: ConnectionState.done) => fallback,
+        _ => const SizedBox.shrink(),
+      },
+    );
+  }
+}
+
 /// "🇵🇭 Philippines • News, Sports" — shared by cards and the watch page.
 String channelSubtitle(Channel c) => [if (c.countryName != null) '${c.flag ?? ''} ${c.countryName}'.trim(), ...c.categories].join('  •  ');
 
 /// Logo tile + name + "country • categories". Lifts on hover, sinks on press.
 class ChannelCard extends StatefulWidget {
   final Channel c;
-  const ChannelCard(this.c, {super.key});
+  final List<Channel>? among; // the list this card is shown in, for channel up/down
+  const ChannelCard(this.c, {super.key, this.among});
   @override
   State<ChannelCard> createState() => _ChannelCardState();
 }
@@ -408,7 +451,7 @@ class _ChannelCardState extends State<ChannelCard> {
         onTap: () {
           // grow the watch page out of this card
           final box = context.findRenderObject() as RenderBox?;
-          openChannel(c, from: box == null ? null : box.localToGlobal(Offset.zero) & box.size);
+          openChannel(c, from: box == null ? null : box.localToGlobal(Offset.zero) & box.size, among: widget.among);
         },
         onHover: (v) => setState(() => _hover = v),
         onFocusChange: (v) => setState(() => _focused = v),
@@ -449,13 +492,7 @@ class _ChannelCardState extends State<ChannelCard> {
                                   overflow: TextOverflow.ellipsis,
                                   style: const TextStyle(fontWeight: FontWeight.bold),
                                 )
-                              : Image.network(
-                                  c.logo!,
-                                  fit: BoxFit.contain,
-                                  cacheWidth: 360,
-                                  frameBuilder: fadeInFrame,
-                                  errorBuilder: (_, _, _) => const Icon(Icons.live_tv, size: 40),
-                                ),
+                              : Logo(c.logo!, fallback: const Icon(Icons.live_tv, size: 40)),
                         ),
                       ),
                       if (c.badges.isNotEmpty)
@@ -497,7 +534,8 @@ class _ChannelCardState extends State<ChannelCard> {
 class CardGrid extends StatelessWidget {
   final List<Channel> channels;
   final bool stagger; // fade the first cards in one after another
-  const CardGrid(this.channels, {super.key, this.stagger = false});
+  final Widget? header; // scrolls with the grid
+  const CardGrid(this.channels, {super.key, this.stagger = false, this.header});
   @override
   Widget build(BuildContext context) {
     return LayoutBuilder(
@@ -507,25 +545,32 @@ class CardGrid extends StatelessWidget {
         final target = cardWidthFor(MediaQuery.sizeOf(context)) + 20; // columns a bit wider than row cards at most
         final cols = max(1, ((box.maxWidth - 2 * pad + gap) / (target + gap)).ceil());
         final itemWidth = (box.maxWidth - 2 * pad - gap * (cols - 1)) / cols;
-        return GridView.builder(
-          padding: const EdgeInsets.all(pad),
-          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: cols,
-            mainAxisExtent: cardHeightFor(context, itemWidth) + 8,
-            crossAxisSpacing: gap,
-            mainAxisSpacing: gap,
-          ),
-          itemCount: channels.length,
-          itemBuilder: (_, i) {
-            final c = channels[i];
-            final tile = ChannelCard(c);
-            if (!stagger || i >= 12) return tile;
-            return FadeSlideIn(
-              key: ValueKey(c.key),
-              delay: Duration(milliseconds: 40 * i),
-              child: tile,
-            );
-          },
+        return CustomScrollView(
+          slivers: [
+            if (header != null) SliverToBoxAdapter(child: header),
+            SliverPadding(
+              padding: const EdgeInsets.all(pad),
+              sliver: SliverGrid.builder(
+                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: cols,
+                  mainAxisExtent: cardHeightFor(context, itemWidth) + 8,
+                  crossAxisSpacing: gap,
+                  mainAxisSpacing: gap,
+                ),
+                itemCount: channels.length,
+                itemBuilder: (_, i) {
+                  final c = channels[i];
+                  final tile = ChannelCard(c, among: channels);
+                  if (!stagger || i >= 12) return tile;
+                  return FadeSlideIn(
+                    key: ValueKey(c.key),
+                    delay: Duration(milliseconds: 40 * i),
+                    child: tile,
+                  );
+                },
+              ),
+            ),
+          ],
         );
       },
     );
@@ -572,6 +617,7 @@ class SettingsSheet extends StatelessWidget {
               subtitle: const Text('Saved channel list and images. Your list and settings stay.'),
               onTap: () async {
                 await store.clear();
+                await logos.cleanUp(all: true);
                 PaintingBinding.instance.imageCache.clear();
                 if (!context.mounted) return;
                 Navigator.pop(context);

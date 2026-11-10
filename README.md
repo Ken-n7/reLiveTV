@@ -34,6 +34,9 @@ Each release includes a `SHA256SUMS` file for checking the downloads.
   names, networks, countries, broadcast areas and languages, and filters for
   country/region, language and category.
 - **My List**: save channels you like; they stay on your device.
+- **Recently watched**: the last channels you opened are one tap away on Home.
+- **Channel up/down**: step through the list you picked a channel from with the
+  previous/next buttons, Page Up/Down, or CH+/CH- on a TV remote.
 - **Resilient playback**: a stream is retried three times with pauses before the
   next source is tried, so a slow first response isn't treated as dead.
 - **YouTube-style player**: mini player you can browse around with, quality
@@ -41,7 +44,7 @@ Each release includes a `SHA256SUMS` file for checking the downloads.
 - **Background play** (off by default): picture-in-picture and a playback
   notification on Android.
 - **Light on battery and data**: the channel list is saved on the device and
-  refreshed at most once a day; nothing runs in the background unless you turn
+  refreshed at most once a day, logos are downloaded once; nothing runs in the background unless you turn
   background play on.
 - **Accessible**: keyboard/remote navigation with a visible focus ring, screen
   reader labels, works with large text sizes.

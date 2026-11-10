@@ -10,8 +10,20 @@ final backgroundPlay = ValueNotifier(false);
 /// Watch page in theater mode (video full width) on wide screens. Remembered, like YouTube.
 final theater = ValueNotifier(false);
 
+/// Keys of the channels opened last, newest first. Shown on Home; never leaves the device.
+final recent = ValueNotifier<List<String>>(const []);
+
+/// [list] with [key] moved to the front, at most [max] long.
+List<String> pushRecent(List<String> list, String key, {int max = 12}) => [key, ...list.where((k) => k != key)].take(max).toList();
+
+void rememberWatched(String key) {
+  recent.value = pushRecent(recent.value, key);
+  prefs.setStringList('recent', recent.value);
+}
+
 Future<void> initSettings() async {
   prefs = await SharedPreferences.getInstance();
+  recent.value = prefs.getStringList('recent') ?? const [];
   backgroundPlay.value = prefs.getBool('backgroundPlay') ?? false;
   backgroundPlay.addListener(() => prefs.setBool('backgroundPlay', backgroundPlay.value));
   theater.value = prefs.getBool('theater') ?? false;

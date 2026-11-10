@@ -10,7 +10,7 @@ import 'package:media_kit_video/media_kit_video.dart';
 import 'catalog.dart';
 import 'failover.dart';
 import 'layout.dart';
-import 'main.dart' show MyListButton, card, channelSubtitle;
+import 'main.dart' show Logo, MyListButton, card, channelSubtitle;
 import 'motion.dart';
 import 'platform.dart' show isTv;
 import 'schedule_view.dart';
@@ -40,6 +40,16 @@ class Playback extends ChangeNotifier {
   List<VideoTrack> qualities = []; // one per HLS variant, highest first
   VideoTrack? quality; // null = auto
   bool mini = false;
+
+  /// The list the channel was opened from (My List, a row, search results): channel up/down moves in it.
+  List<Channel> lineup = const [];
+  bool get canStep => neighbour(lineup, channel?.key, 1) != null;
+
+  /// Channel up (+1) / down (-1).
+  void step(int d) {
+    final next = neighbour(lineup, channel?.key, d);
+    if (next != null) play(next);
+  }
 
   Failover? _failover;
   Timer? _watchdog, _retry;
@@ -91,6 +101,7 @@ class Playback extends ChangeNotifier {
       notifyListeners();
       return;
     }
+    rememberWatched(c.key);
     _failover = Failover(orderSources(c.streams, recentlyFailed()));
     if (index != null) _failover!.jumpTo(index);
     _open(_failover!.current, PlayStatus.connecting);
@@ -229,7 +240,9 @@ final popupObserver = PopupObserver();
 /// Opens the watch page for [c], starting it unless it's already playing.
 /// [from] is the on-screen rect of what was tapped (a card); the page grows
 /// out of it. Without it, the page grows out of the mini player.
-void openChannel(Channel c, {Rect? from}) {
+/// [among] is the list it was picked from, for channel up/down.
+void openChannel(Channel c, {Rect? from, List<Channel>? among}) {
+  if (among != null) playback.lineup = among;
   if (playback.channel?.key != c.key) playback.play(c);
   playback.setMini(false);
   navigatorKey.currentState!.push(_GrowRoute(from));
@@ -515,7 +528,25 @@ class _PlayerPageState extends State<PlayerPage> {
       automaticallyImplySkipNextButton: false,
       automaticallyImplySkipPreviousButton: false,
       topButtonBar: [chevron, const Spacer(), gear],
-      primaryButtonBar: const [Spacer(), MaterialPlayOrPauseButton(iconSize: 56), Spacer()],
+      primaryButtonBar: [
+        const Spacer(flex: 2),
+        if (playback.canStep)
+          MaterialCustomButton(
+            iconSize: 36,
+            icon: const Icon(Icons.skip_previous, semanticLabel: 'Previous channel'),
+            onPressed: () => playback.step(-1),
+          ),
+        const Spacer(),
+        const MaterialPlayOrPauseButton(iconSize: 56),
+        const Spacer(),
+        if (playback.canStep)
+          MaterialCustomButton(
+            iconSize: 36,
+            icon: const Icon(Icons.skip_next, semanticLabel: 'Next channel'),
+            onPressed: () => playback.step(1),
+          ),
+        const Spacer(flex: 2),
+      ],
       bottomButtonBar: [
         const LiveBadge(),
         const Spacer(),
@@ -529,6 +560,18 @@ class _PlayerPageState extends State<PlayerPage> {
     );
     final mobileFull = mobile.copyWith(topButtonBar: [const Spacer(), gear], bottomButtonBar: const [LiveBadge(), Spacer(), MaterialFullscreenButton()]);
 
+    final surf = [
+      if (playback.canStep) ...[
+        MaterialDesktopCustomButton(
+          icon: const Icon(Icons.skip_previous, semanticLabel: 'Previous channel'),
+          onPressed: () => playback.step(-1),
+        ),
+        MaterialDesktopCustomButton(
+          icon: const Icon(Icons.skip_next, semanticLabel: 'Next channel'),
+          onPressed: () => playback.step(1),
+        ),
+      ],
+    ];
     final desktop = MaterialDesktopVideoControlsThemeData(
       displaySeekBar: false,
       automaticallyImplySkipNextButton: false,
@@ -541,6 +584,7 @@ class _PlayerPageState extends State<PlayerPage> {
       ],
       bottomButtonBar: [
         const MaterialDesktopPlayOrPauseButton(),
+        ...surf,
         const MaterialDesktopVolumeButton(),
         const LiveBadge(),
         const Spacer(),
@@ -568,6 +612,9 @@ class _PlayerPageState extends State<PlayerPage> {
         const SingleActivator(LogicalKeyboardKey.select): () => playback.player.playOrPause(),
         const SingleActivator(LogicalKeyboardKey.mediaPlay): () => playback.player.play(),
         const SingleActivator(LogicalKeyboardKey.mediaPause): () => playback.player.pause(),
+        // channel up/down: TV remotes' CH+/CH- and next/previous, Page Up/Down on keyboards
+        for (final k in [LogicalKeyboardKey.channelUp, LogicalKeyboardKey.mediaTrackNext, LogicalKeyboardKey.pageUp]) SingleActivator(k): () => playback.step(1),
+        for (final k in [LogicalKeyboardKey.channelDown, LogicalKeyboardKey.mediaTrackPrevious, LogicalKeyboardKey.pageDown]) SingleActivator(k): () => playback.step(-1),
         const SingleActivator(LogicalKeyboardKey.keyM): () => playback.player.setVolume(playback.player.state.volume > 0 ? 0 : 100),
         const SingleActivator(LogicalKeyboardKey.arrowUp): () => playback.player.setVolume(min(100, playback.player.state.volume + 5)),
         const SingleActivator(LogicalKeyboardKey.arrowDown): () => playback.player.setVolume(max(0, playback.player.state.volume - 5)),
@@ -585,7 +632,14 @@ class _PlayerPageState extends State<PlayerPage> {
     final desktopFull = desktop.copyWith(
       topButtonBar: const [],
       // fullscreen: no theater/mini-player buttons
-      bottomButtonBar: const [MaterialDesktopPlayOrPauseButton(), MaterialDesktopVolumeButton(), LiveBadge(), Spacer(), MaterialDesktopFullscreenButton()],
+      bottomButtonBar: [
+        const MaterialDesktopPlayOrPauseButton(),
+        ...surf,
+        const MaterialDesktopVolumeButton(),
+        const LiveBadge(),
+        const Spacer(),
+        const MaterialDesktopFullscreenButton(),
+      ],
     );
 
     return MaterialVideoControlsTheme(
@@ -666,7 +720,7 @@ class _PlayerPageState extends State<PlayerPage> {
                   child: c.logo == null
                       ? const Icon(Icons.live_tv, size: 20)
                       : ClipOval(
-                          child: Image.network(c.logo!, fit: BoxFit.contain, errorBuilder: (_, _, _) => const Icon(Icons.live_tv, size: 20)),
+                          child: Logo(c.logo!, fallback: const Icon(Icons.live_tv, size: 20)),
                         ),
                 ),
                 const SizedBox(width: 12),

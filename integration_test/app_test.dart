@@ -67,7 +67,8 @@ Future<void> resize(WidgetTester t, Size size) async {
 }
 
 /// Cards in Discover's rows (the hidden Home grid has cards too).
-final rowCard = find.descendant(of: find.byType(ChannelRow), matching: find.byType(app.ChannelCard));
+final discoverRow = find.descendant(of: find.byType(DiscoverScreen), matching: find.byType(ChannelRow));
+final rowCard = find.descendant(of: discoverRow, matching: find.byType(app.ChannelCard));
 
 final miniCard = find.descendant(of: find.byType(MiniPlayer), matching: find.byType(Material)).first;
 
@@ -238,7 +239,7 @@ void main() {
     // Esc clears the search, rows come back
     await t.sendKeyEvent(LogicalKeyboardKey.escape);
     await wait(t, 800);
-    expect(find.byType(ChannelRow), findsWidgets);
+    expect(discoverRow, findsWidgets);
 
     // "See all" applies that category
     await t.tap(find.textContaining('See all').first);
@@ -268,7 +269,7 @@ void main() {
     await shot(t, 'no-results');
     await t.tap(find.text('Clear all').last);
     await wait(t, 800);
-    expect(find.byType(ChannelRow), findsWidgets);
+    expect(discoverRow, findsWidgets);
 
     // keyboard: '/' focuses search; arrows move between cards with a visible focus ring
     FocusManager.instance.primaryFocus?.unfocus();

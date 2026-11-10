@@ -396,7 +396,7 @@ class ChannelRow extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
             itemCount: channels.length,
             separatorBuilder: (_, _) => const SizedBox(width: 12),
-            itemBuilder: (_, i) => SizedBox(width: cardWidth, child: ChannelCard(channels[i])),
+            itemBuilder: (_, i) => SizedBox(width: cardWidth, child: ChannelCard(channels[i], among: channels)),
           ),
         ),
       ],

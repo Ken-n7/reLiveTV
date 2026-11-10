@@ -132,6 +132,66 @@ Future<Directory> cacheRoot() async {
   return Directory('$base/relivetv');
 }
 
+/// File name for a logo URL: 64-bit FNV-1a, so two logos practically never share one.
+String logoFileName(String url) {
+  var h = 0xcbf29ce484222325;
+  for (final u in url.codeUnits) {
+    h = (h ^ u) * 0x100000001b3;
+  }
+  return h.toRadixString(16).replaceFirst('-', 'n');
+}
+
+/// Channel logos on disk, so they are downloaded once instead of on every launch.
+/// A logo is fetched again after [_keep]; "Clear cache" removes them all.
+class LogoCache {
+  static const _keep = Duration(days: 30), _maxBytes = 2 << 20;
+  final _files = <String, File>{}; // on disk, known this session
+  final _pending = <String, Future<File?>>{};
+  Directory? _dir;
+
+  /// The logo's file if this session already knows it's on disk (no waiting, no flicker).
+  File? known(String url) => _files[url];
+
+  /// The logo's file, downloading it first if needed; null if it can't be had.
+  /// A failure is not retried until the next launch.
+  Future<File?> get(String url) => _pending[url] ??= _get(url);
+
+  Future<File?> _get(String url) async {
+    try {
+      final dir = _dir ??= Directory('${(await cacheRoot()).path}/logos')..createSync(recursive: true);
+      final file = File('${dir.path}/${logoFileName(url)}');
+      if (!file.existsSync()) {
+        final res = await http.get(Uri.parse(url)).timeout(const Duration(seconds: 20));
+        if (res.statusCode != 200 || res.bodyBytes.isEmpty || res.bodyBytes.length > _maxBytes) return null;
+        // write whole, then rename: a half-written file is never taken for a logo
+        File('${file.path}.tmp')
+          ..writeAsBytesSync(res.bodyBytes)
+          ..renameSync(file.path);
+      }
+      return _files[url] = file;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Deletes logos older than [_keep] (called at start-up), or all of them.
+  Future<void> cleanUp({bool all = false}) async {
+    final dir = Directory('${(await cacheRoot()).path}/logos');
+    if (!dir.existsSync()) return;
+    if (all) {
+      _files.clear();
+      _pending.clear();
+      return dir.deleteSync(recursive: true);
+    }
+    final cutoff = DateTime.now().subtract(_keep);
+    await for (final f in dir.list()) {
+      if (f is File && (await f.lastModified()).isBefore(cutoff)) await f.delete();
+    }
+  }
+}
+
+final logos = LogoCache();
+
 Catalog _load(String path) => Catalog.fromJsonString(File(path).readAsStringSync());
 
 /// Runs in a background isolate: joins the raw files, saves the compact catalog

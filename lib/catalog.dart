@@ -380,3 +380,10 @@ List<Channel> filterChannels(Catalog cat, {String query = '', String? country, S
 
   return hits..sort((a, b) => rank(a) - rank(b)); // List.sort is stable enough here: ties keep A–Z order
 }
+
+/// The channel [d] places after the one with [key] in [lineup], wrapping around
+/// both ends; null when that channel isn't in it or there is nowhere to go.
+Channel? neighbour(List<Channel> lineup, String? key, int d) {
+  final i = lineup.indexWhere((c) => c.key == key);
+  return i < 0 || lineup.length < 2 ? null : lineup[(i + d) % lineup.length];
+}

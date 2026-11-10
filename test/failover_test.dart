@@ -1,6 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tv_channels/catalog.dart';
 import 'package:tv_channels/failover.dart';
+import 'package:tv_channels/settings.dart';
 
 StreamSource s(String url, {String? q, List<String> labels = const []}) => StreamSource(url: url, quality: q, labels: labels);
 
@@ -42,5 +43,19 @@ void main() {
       f.failed();
     }
     expect(f.failed(), isA<GiveUp>(), reason: 'source 2 was last in order');
+  });
+
+  test('channel up/down wraps around the list it was opened from', () {
+    final list = [for (final n in ['a', 'b', 'c']) Channel(id: n, name: n)];
+    expect(neighbour(list, 'a', 1)!.id, 'b');
+    expect(neighbour(list, 'c', 1)!.id, 'a');
+    expect(neighbour(list, 'a', -1)!.id, 'c');
+    expect(neighbour(list, 'x', 1), isNull, reason: 'opened from somewhere else');
+    expect(neighbour(list.sublist(0, 1), 'a', 1), isNull, reason: 'nowhere to go');
+  });
+
+  test('recently watched: newest first, no repeats, capped', () {
+    expect(pushRecent(['a', 'b', 'c'], 'b'), ['b', 'a', 'c']);
+    expect(pushRecent(['a', 'b', 'c'], 'd', max: 3), ['d', 'a', 'b']);
   });
 }
