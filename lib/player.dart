@@ -60,7 +60,8 @@ class Playback extends ChangeNotifier {
       native.setProperty('load-scripts', 'no');
       // phones: "auto" quality picks the best variant up to ~2.5 Mbit/s (≈720p) instead of the
       // highest — saves data and battery, and starts on slow connections. Quality menu still offers all.
-      if (Platform.isAndroid) native.setProperty('hls-bitrate', '2500000');
+      // TVs are on mains power and a big screen: no cap.
+      if (Platform.isAndroid && !isTv) native.setProperty('hls-bitrate', '2500000');
     }
     // mpv also reports non-fatal errors (a bad segment, a subtitle track): note it, let the watchdog decide
     player.stream.error.listen((_) => _hadError = true);
@@ -229,7 +230,7 @@ final popupObserver = PopupObserver();
 /// [from] is the on-screen rect of what was tapped (a card); the page grows
 /// out of it. Without it, the page grows out of the mini player.
 void openChannel(Channel c, {Rect? from}) {
-  if (playback.channel != c) playback.play(c);
+  if (playback.channel?.key != c.key) playback.play(c);
   playback.setMini(false);
   navigatorKey.currentState!.push(_GrowRoute(from));
 }

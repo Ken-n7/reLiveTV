@@ -39,6 +39,8 @@ class CatalogStore {
     } else if (_age() > maxAge) {
       unawaited(refresh()); // quietly, while the saved copy is already on screen
     }
+    // an app left open for days (a TV) still gets the daily list; a failed refresh is retried hourly
+    Timer.periodic(const Duration(hours: 1), (_) => _age() > maxAge ? refresh() : null);
   }
 
   Map<String, dynamic> _readMeta() {
