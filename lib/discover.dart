@@ -340,6 +340,11 @@ class _PickerSheetState extends State<_PickerSheet> {
     final total = widget.sections.fold<int>(0, (n, s) => n + s.$2.length);
     final rows = <Widget>[
       _row('', 'Any ${widget.title.toLowerCase()}'),
+      // the current choice may be far down a long list (countries): repeat it up here
+      if (q.isEmpty)
+        for (final (_, options) in widget.sections)
+          for (final o in options)
+            if (o.value == widget.current) ...[_row(o.value, o.label, o.count), const Divider(height: 1)],
       for (final (header, options) in widget.sections) ...[
         if (header.isNotEmpty && options.any((o) => o.label.toLowerCase().contains(q)))
           Padding(
