@@ -847,6 +847,7 @@ class _PlayerPageState extends State<PlayerPage> {
               controls: isTv ? MaterialDesktopVideoControls : AdaptiveVideoControls,
             ),
             StatusOverlay(c),
+            if (isTv) const ChannelBanner(),
           ],
         ),
       ),
@@ -997,6 +998,105 @@ class StatusOverlay extends StatelessWidget {
       case PlayStatus.connecting || PlayStatus.playing:
         return const SizedBox.shrink();
     }
+  }
+}
+
+/// TVs only: the video's own controls appear for a mouse, never for a remote. So any
+/// remote key (and every channel change) shows the channel and the live/rewind bar for a
+/// few seconds, like a TV's info banner.
+class ChannelBanner extends StatefulWidget {
+  const ChannelBanner({super.key});
+  @override
+  State<ChannelBanner> createState() => _ChannelBannerState();
+}
+
+class _ChannelBannerState extends State<ChannelBanner> {
+  Timer? _hide;
+  bool _show = false;
+  String? _key;
+
+  @override
+  void initState() {
+    super.initState();
+    _key = playback.channel?.key;
+    playback.addListener(_onPlayback);
+    HardwareKeyboard.instance.addHandler(_onKey);
+    _flash();
+  }
+
+  @override
+  void dispose() {
+    _hide?.cancel();
+    playback.removeListener(_onPlayback);
+    HardwareKeyboard.instance.removeHandler(_onKey);
+    super.dispose();
+  }
+
+  void _onPlayback() {
+    if (playback.channel?.key == _key) return;
+    _key = playback.channel?.key;
+    _flash();
+  }
+
+  bool _onKey(KeyEvent e) {
+    // not while a sheet (quality, picker) is on top of the watch page
+    if (e is KeyDownEvent && mounted && (ModalRoute.of(context)?.isCurrent ?? false)) _flash();
+    return false; // the key still does its job
+  }
+
+  void _flash() {
+    _hide?.cancel();
+    if (!_show) setState(() => _show = true);
+    _hide = Timer(const Duration(seconds: 4), () => mounted ? setState(() => _show = false) : null);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = playback.channel;
+    if (c == null) return const SizedBox.shrink();
+    return IgnorePointer(
+      child: AnimatedOpacity(
+        opacity: _show ? 1 : 0,
+        duration: motion(context, Durations.medium1),
+        curve: Easing.standard,
+        child: Align(
+          alignment: Alignment.bottomCenter,
+          child: DecoratedBox(
+            decoration: const BoxDecoration(
+              gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Colors.transparent, Colors.black87]),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(24, 48, 24, 16),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      if (c.logo != null) ...[
+                        SizedBox(width: 56, height: 36, child: Logo(c.logo!, fallback: const SizedBox.shrink())),
+                        const SizedBox(width: 16),
+                      ],
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(c.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
+                            Text(channelSubtitle(c), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white70)),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  const ExcludeFocus(child: DvrBar()),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }
 

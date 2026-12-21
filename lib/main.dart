@@ -130,6 +130,13 @@ Future<void> main() async {
           surface: bg,
         ),
         appBarTheme: const AppBarTheme(backgroundColor: bg, surfaceTintColor: Colors.transparent),
+        // keyboard and TV-remote focus must read from across a room: a white ring on buttons and
+        // chips, a clear fill on list rows (monochrome's default focus tint is barely visible)
+        focusColor: Colors.white24,
+        filledButtonTheme: const FilledButtonThemeData(style: ButtonStyle(side: _focusRing)),
+        textButtonTheme: const TextButtonThemeData(style: ButtonStyle(side: _focusRing)),
+        iconButtonTheme: const IconButtonThemeData(style: ButtonStyle(side: _focusRing)),
+        chipTheme: const ChipThemeData(side: _focusRing),
         pageTransitionsTheme: const PageTransitionsTheme(
           builders: {TargetPlatform.android: FadeForwardsPageTransitionsBuilder(), TargetPlatform.linux: FadeForwardsPageTransitionsBuilder(), TargetPlatform.windows: FadeForwardsPageTransitionsBuilder()},
         ),
@@ -160,6 +167,9 @@ Future<void> main() async {
 }
 
 final store = CatalogStore();
+
+/// Border for anything focused by keyboard or remote; null keeps the widget's own border.
+const _focusRing = WidgetStateBorderSide.fromMap({WidgetState.focused: BorderSide(color: Colors.white, width: 2)});
 
 /// Saved channels that iptv-org renamed/replaced follow the new id.
 void _followRenames() {
@@ -198,9 +208,23 @@ class _HomePageState extends State<HomePage> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const Text("Couldn't load channels. Check your connection.", textAlign: TextAlign.center),
+                const Icon(Icons.wifi_off, size: 56, color: Colors.white38),
                 const SizedBox(height: 12),
-                FilledButton(onPressed: store.refresh, child: const Text('Retry')),
+                const Text(
+                  "Couldn't load channels",
+                  textAlign: TextAlign.center,
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 4),
+                const Text('Check your connection and try again.', textAlign: TextAlign.center, style: TextStyle(color: Colors.white60)),
+                const SizedBox(height: 16),
+                FilledButton.icon(
+                  style: FilledButton.styleFrom(backgroundColor: Colors.white, foregroundColor: Colors.black),
+                  autofocus: true, // a TV remote can press it straight away
+                  onPressed: store.refresh,
+                  icon: const Icon(Icons.refresh),
+                  label: const Text('Try again'),
+                ),
               ],
             ),
           ),
@@ -627,7 +651,7 @@ class SettingsSheet extends StatelessWidget {
             ListTile(
               leading: const Icon(Icons.system_update_outlined),
               title: const Text('Check for updates'),
-              subtitle: const Text('Version $appVersion'),
+              subtitle: const Text('Looks for a newer reLiveTV release'),
               onTap: () async {
                 final messenger = ScaffoldMessenger.of(context);
                 Navigator.pop(context);

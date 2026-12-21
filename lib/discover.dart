@@ -158,7 +158,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
             label: where ?? 'Country',
             selected: where != null,
             onTap: () async {
-              final pick = await _pick(context, 'Country or region', [
+              final pick = await _pick(context, 'Country or region', _region != null ? 'r:$_region' : (_country != null ? 'c:$_country' : ''), [
                 ('Regions', [for (final r in cat.regions) _Option('r:${r.code}', r.name)]),
                 ('Countries', [for (final e in cat.countries.entries) _Option('c:${e.key}', e.value)]),
               ]);
@@ -173,7 +173,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
             label: _language ?? 'Language',
             selected: _language != null,
             onTap: () async {
-              final pick = await _pick(context, 'Language', [
+              final pick = await _pick(context, 'Language', _language ?? '', [
                 ('', [for (final l in _byCount(cat, (c) => c.languages)) _Option(l.$1, l.$1, l.$2)]),
               ]);
               if (pick != null) _update(() => _language = pick.isEmpty ? null : pick);
@@ -183,7 +183,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
             label: _category ?? 'Category',
             selected: _category != null,
             onTap: () async {
-              final pick = await _pick(context, 'Category', [
+              final pick = await _pick(context, 'Category', _category ?? '', [
                 ('', [for (final k in _byCount(cat, (c) => c.categories)) _Option(k.$1, k.$1, k.$2)]),
               ]);
               if (pick != null) _update(() => _category = pick.isEmpty ? null : pick);
@@ -304,14 +304,15 @@ class _Option {
 }
 
 /// Searchable picker sheet. Returns the picked value, '' for "Any", null if dismissed.
-Future<String?> _pick(BuildContext context, String title, List<(String, List<_Option>)> sections) {
-  return showModalBottomSheet<String>(context: context, isScrollControlled: true, showDragHandle: true, builder: (_) => _PickerSheet(title, sections));
+/// [current] is the value picked now ('' = Any); it gets a check mark.
+Future<String?> _pick(BuildContext context, String title, String current, List<(String, List<_Option>)> sections) {
+  return showModalBottomSheet<String>(context: context, isScrollControlled: true, showDragHandle: true, builder: (_) => _PickerSheet(title, current, sections));
 }
 
 class _PickerSheet extends StatefulWidget {
-  final String title;
+  final String title, current;
   final List<(String, List<_Option>)> sections;
-  const _PickerSheet(this.title, this.sections);
+  const _PickerSheet(this.title, this.current, this.sections);
   @override
   State<_PickerSheet> createState() => _PickerSheetState();
 }
@@ -319,12 +320,26 @@ class _PickerSheet extends StatefulWidget {
 class _PickerSheetState extends State<_PickerSheet> {
   String _q = '';
 
+  Widget _row(String value, String label, [int? count]) {
+    final picked = value == widget.current;
+    return ListTile(
+      selected: picked,
+      selectedColor: Colors.white,
+      // the current choice is checked and takes focus first, so a remote starts there
+      autofocus: picked && _q.isEmpty,
+      leading: Icon(picked ? Icons.check : null),
+      title: Text(label, style: picked ? const TextStyle(fontWeight: FontWeight.bold) : null),
+      trailing: count == null ? null : Text('$count', style: const TextStyle(color: Colors.white54)),
+      onTap: () => Navigator.pop(context, value),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final q = _q.toLowerCase();
     final total = widget.sections.fold<int>(0, (n, s) => n + s.$2.length);
     final rows = <Widget>[
-      ListTile(title: Text('Any ${widget.title.toLowerCase()}'), onTap: () => Navigator.pop(context, '')),
+      _row('', 'Any ${widget.title.toLowerCase()}'),
       for (final (header, options) in widget.sections) ...[
         if (header.isNotEmpty && options.any((o) => o.label.toLowerCase().contains(q)))
           Padding(
@@ -333,11 +348,7 @@ class _PickerSheetState extends State<_PickerSheet> {
           ),
         for (final o in options)
           if (o.label.toLowerCase().contains(q))
-            ListTile(
-              title: Text(o.label),
-              trailing: o.count == null ? null : Text('${o.count}', style: const TextStyle(color: Colors.white54)),
-              onTap: () => Navigator.pop(context, o.value),
-            ),
+            _row(o.value, o.label, o.count),
       ],
     ];
     return SizedBox(
@@ -367,14 +378,64 @@ class _PickerSheetState extends State<_PickerSheet> {
 }
 
 /// A titled row of channel cards that scrolls sideways, with "See all".
-class ChannelRow extends StatelessWidget {
+/// With a mouse, hovering shows page arrows: a plain wheel can't scroll it sideways.
+class ChannelRow extends StatefulWidget {
   final String title;
   final List<Channel> channels;
   final VoidCallback? onSeeAll;
   const ChannelRow(this.title, this.channels, {super.key, this.onSeeAll});
   @override
+  State<ChannelRow> createState() => _ChannelRowState();
+}
+
+class _ChannelRowState extends State<ChannelRow> {
+  final _scroll = ScrollController();
+  bool _hover = false;
+
+  @override
+  void dispose() {
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _page(int dir) {
+    final p = _scroll.position;
+    _scroll.animateTo(
+      (p.pixels + dir * p.viewportDimension * 0.8).clamp(0.0, p.maxScrollExtent),
+      duration: motion(context, Durations.medium2),
+      curve: Easing.standard,
+    );
+  }
+
+  Widget _arrow(int dir) => ListenableBuilder(
+    listenable: _scroll,
+    builder: (context, _) {
+      final p = _scroll.hasClients ? _scroll.position : null;
+      final can = p != null && p.hasContentDimensions && (dir < 0 ? p.pixels > 0 : p.pixels < p.maxScrollExtent);
+      return AnimatedOpacity(
+        opacity: _hover && can ? 1 : 0,
+        duration: motion(context, Durations.short3),
+        child: IgnorePointer(
+          ignoring: !(_hover && can),
+          // the arrows are for the mouse; keyboard and remotes move card by card
+          child: ExcludeFocus(
+            child: IconButton.filled(
+              style: IconButton.styleFrom(backgroundColor: Colors.black87, foregroundColor: Colors.white, fixedSize: const Size(44, 44)),
+              tooltip: dir < 0 ? 'Scroll left' : 'Scroll right',
+              icon: Icon(dir < 0 ? Icons.chevron_left : Icons.chevron_right),
+              onPressed: () => _page(dir),
+            ),
+          ),
+        ),
+      );
+    },
+  );
+
+  @override
   Widget build(BuildContext context) {
+    final ChannelRow(:title, :channels, :onSeeAll) = widget;
     final cardWidth = cardWidthFor(MediaQuery.sizeOf(context));
+    final tileHeight = cardWidth * 9 / 16;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -389,14 +450,28 @@ class ChannelRow extends StatelessWidget {
             ],
           ),
         ),
-        SizedBox(
-          height: cardHeightFor(context, cardWidth) + 20, // + vertical room for the hover lift
-          child: ListView.separated(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-            itemCount: channels.length,
-            separatorBuilder: (_, _) => const SizedBox(width: 12),
-            itemBuilder: (_, i) => SizedBox(width: cardWidth, child: ChannelCard(channels[i], among: channels)),
+        MouseRegion(
+          onEnter: (_) => setState(() => _hover = true),
+          onExit: (_) => setState(() => _hover = false),
+          child: SizedBox(
+            height: cardHeightFor(context, cardWidth) + 20, // + vertical room for the hover lift
+            child: Stack(
+              children: [
+                ListView.separated(
+                  controller: _scroll,
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                  itemCount: channels.length,
+                  separatorBuilder: (_, _) => const SizedBox(width: 12),
+                  itemBuilder: (_, i) => SizedBox(width: cardWidth, child: ChannelCard(channels[i], among: channels)),
+                ),
+                if (!isTouchOnly(context)) ...[
+                  // centred on the logo tiles, not on tile + text
+                  Positioned(left: 4, top: 10 + tileHeight / 2 - 22, child: _arrow(-1)),
+                  Positioned(right: 4, top: 10 + tileHeight / 2 - 22, child: _arrow(1)),
+                ],
+              ],
+            ),
           ),
         ),
       ],
