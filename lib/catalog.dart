@@ -391,7 +391,7 @@ List<Channel> filterChannels(Catalog cat, {String query = '', String? country, S
 
 /// The country to put first in Discover: where more than half of the viewer's own channels
 /// ([keys]: saved and watched) are from, else the device's region.
-String? homeCountry(Catalog cat, Iterable<String> keys, String? deviceRegion) {
+String? homeCountry(Catalog cat, Set<String> keys, String? deviceRegion) {
   final own = [for (final k in keys) ?cat.byKey[k]?.countryCode];
   for (final cc in own.toSet()) {
     if (own.where((c) => c == cc).length * 2 > own.length) return cc;
@@ -407,7 +407,7 @@ typedef BrowseRow = ({String title, String? country, List<Channel> channels});
 /// play here: with a logo, not geo-blocked, from [home], on air all day.
 List<BrowseRow> browseRows(Catalog cat, String? home) {
   int rank(Channel c) {
-    final local = c.countryCode == home;
+    final local = home != null && c.countryCode == home;
     final badges = c.badges;
     return (c.logo == null ? 8 : 0) + (!local && badges.contains('Geo-blocked') ? 4 : 0) + (local ? 0 : 2) + (badges.contains('Not 24/7') ? 1 : 0);
   }

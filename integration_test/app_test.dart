@@ -243,6 +243,12 @@ void main() {
     expect(t.widget<TextField>(searchField).controller!.text, 'news');
     await resize(t, const Size(1300, 760));
     expect(t.widget<TextField>(searchField).controller!.text, 'news');
+    // and so does a first visit to Home
+    await t.tap(find.text('Home'));
+    await wait(t, 800);
+    await t.tap(find.text('Discover'));
+    await wait(t, 800);
+    expect(t.widget<TextField>(searchField).controller!.text, 'news');
     await t.tap(searchField);
 
     // Esc clears the search, rows come back

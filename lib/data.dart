@@ -206,28 +206,26 @@ class LogoCache {
     }
   }
 
-  /// Lists what's on disk, once (called at start-up), then drops logos older than [_keep].
+  /// Lists what's on disk, once (called at start-up). Logos older than [_keep], leftovers and
+  /// logos from before tile colours are deleted, never handed out.
   Future<Directory> open() => _opened ??= () async {
     final dir = Directory('${(await cacheRoot()).path}/logos')..createSync(recursive: true);
+    final cutoff = DateTime.now().subtract(_keep);
     final files = await dir.list().where((f) => f is File).cast<File>().toList();
-    for (final f in files) {
-      if (_fileName.firstMatch(f.uri.pathSegments.last) case final m?) _ready[m[1]!] = (file: f, plate: ui.Color(int.parse(m[2]!, radix: 16)));
-    }
-    unawaited(_dropOld(files));
+    await Future.wait(
+      files.map((f) async {
+        final m = _fileName.firstMatch(f.uri.pathSegments.last);
+        try {
+          if (m != null && (await f.lastModified()).isAfter(cutoff)) {
+            _ready[m[1]!] = (file: f, plate: ui.Color(int.parse(m[2]!, radix: 16)));
+          } else {
+            await f.delete();
+          }
+        } catch (_) {} // already gone
+      }),
+    );
     return dir;
   }();
-
-  Future<void> _dropOld(List<File> files) async {
-    final cutoff = DateTime.now().subtract(_keep);
-    for (final f in files) {
-      try {
-        final m = _fileName.firstMatch(f.uri.pathSegments.last); // null: leftovers, or from before tile colours
-        if (m != null && (await f.lastModified()).isAfter(cutoff)) continue;
-        _ready.remove(m?[1]);
-        await f.delete();
-      } catch (_) {} // already gone
-    }
-  }
 
   Future<void> clear() async {
     final dir = await open();

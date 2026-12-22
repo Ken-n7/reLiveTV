@@ -52,7 +52,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
 
   List<BrowseRow> _buildRows() {
     final region = WidgetsBinding.instance.platformDispatcher.locale.countryCode;
-    return browseRows(widget.cat, homeCountry(widget.cat, [...saved.value, ...recent.value], region));
+    return browseRows(widget.cat, homeCountry(widget.cat, {...saved.value, ...recent.value}, region));
   }
 
   void _refilter() => _results = _filtering

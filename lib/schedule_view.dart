@@ -19,7 +19,15 @@ class OnNow extends StatefulWidget {
 
 class _OnNowState extends State<OnNow> {
   List<Programme> _programmes = const [];
-  late final Timer _tick = Timer.periodic(const Duration(seconds: 30), (_) => _programmes.isEmpty ? null : setState(() {}));
+  DateTime _asked = DateTime.now();
+  late final Timer _tick = Timer.periodic(const Duration(seconds: 30), (_) {
+    if (_programmes.isNotEmpty) setState(() {});
+    // the listings ran out (a TV left on for days) or couldn't be had: ask again now and then.
+    // The store answers from the device unless there is something newer to fetch.
+    if (_now == null && DateTime.now().difference(_asked) > const Duration(minutes: 10)) _load();
+  });
+
+  Programme? get _now => nowNext(_programmes, DateTime.now().toUtc()).now;
 
   @override
   void initState() {
@@ -37,6 +45,7 @@ class _OnNowState extends State<OnNow> {
   }
 
   Future<void> _load() async {
+    _asked = DateTime.now();
     final id = widget.c.id;
     final data = await schedules.load(id);
     if (mounted && widget.c.id == id && data.programmes.isNotEmpty) setState(() => _programmes = data.programmes);
@@ -49,7 +58,7 @@ class _OnNowState extends State<OnNow> {
   }
 
   @override
-  Widget build(BuildContext context) => widget.builder(context, nowNext(_programmes, DateTime.now().toUtc()).now);
+  Widget build(BuildContext context) => widget.builder(context, _now);
 }
 
 /// The channel's schedule: "Schedule" header with the time-zone choice, then the

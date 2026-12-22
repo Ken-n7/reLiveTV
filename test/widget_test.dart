@@ -176,13 +176,19 @@ void main() {
     expect([for (final r in rows) r.title], ['Philippines', 'News', 'General']);
     expect([for (final c in rows.last.channels) c.id], ['home', 'fine', 'part', 'blocked', 'bare']);
     expect(browseRows(cat, null).first.title, 'News');
+    // no home country: a channel of unknown country isn't "local" either
+    final unknown = of([
+      Channel(id: 'x', name: 'x', logo: 'l', categories: ['News'], streams: [StreamSource(url: 'u', labels: ['Geo-blocked'])]),
+      ch('y', 'US', cats: ['News']),
+    ]);
+    expect([for (final c in browseRows(unknown, null).single.channels) c.id], ['y', 'x']);
   });
 
   test("home country: most of the viewer's channels, else the device's region", () {
     final cat = of([for (final (i, cc) in ['PH', 'PH', 'US'].indexed) Channel(id: '$i', name: '$i', countryCode: cc)]);
-    expect(homeCountry(cat, ['0', '1', '2'], 'US'), 'PH');
-    expect(homeCountry(cat, ['0', '2'], 'US'), 'US', reason: 'a tie says nothing');
-    expect(homeCountry(cat, const [], 'FR'), isNull, reason: 'no channels from there');
+    expect(homeCountry(cat, {'0', '1', '2'}, 'US'), 'PH');
+    expect(homeCountry(cat, {'0', '2'}, 'US'), 'US', reason: 'a tie says nothing');
+    expect(homeCountry(cat, const {}, 'FR'), isNull, reason: 'no channels from there');
   });
 
   test('compact catalog round-trips', () {

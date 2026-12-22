@@ -246,6 +246,7 @@ class _AppShellState extends State<AppShell> {
         for (var i = 0; i < screens.length; i++)
           if (_visited.contains(i))
             IgnorePointer(
+              key: ValueKey(i), // visiting Home for the first time must not rebuild Discover
               ignoring: i != _tab,
               child: ExcludeFocus(
                 excluding: i != _tab,
