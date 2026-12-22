@@ -18,7 +18,7 @@ jobs:
   grab:
     # Runs iptv-org's scrapers (third-party code): read-only token, no secrets.
     runs-on: ubuntu-24.04
-    timeout-minutes: 300
+    timeout-minutes: 180 # usually 25; 90 on a bad day
     permissions:
       contents: read
     steps:
@@ -30,7 +30,7 @@ jobs:
           repository: iptv-org/epg # latest scrapers on purpose: sites change often
           path: epg
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '22'
 
@@ -42,7 +42,12 @@ jobs:
         continue-on-error: true # some sites fail on some days; keep what worked
         run: |
           npm ci --no-audit --no-fund
-          npm run grab --- --channels=../channels.xml --output=../guides/{lang}.xml --days=2 --maxConnections=5 --timeout=20000
+          # the full log is tens of MB of dumped web requests: show one line per request
+          npm run grab --- --channels=../channels.xml --output=../guides/{lang}.xml --days=2 --maxConnections=5 --timeout=20000 2>&1 \
+            | tee ../grab.log | grep --line-buffered -E 'programs?\)|ERR:'
+
+      - name: Report per site (one that returns nothing should leave tool/epg_sites.txt)
+        run: python3 tool/grab_report.py grab.log | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Check output
         run: |
@@ -80,16 +85,23 @@ jobs:
         run: |
           python3 tool/test_epg.py
           python3 tool/split_epg.py guides channel_langs.json site 48
-          test "$(ls site/schedules | wc -l)" -gt 1
+          # a bad day at the listing sites must not replace good schedules with a near-empty set:
+          # what is already published stays useful for two days
+          count() { python3 -c 'import json,sys; print(len(json.load(sys.stdin)["channels"]))'; }
+          new=$(count < site/schedules/index.json)
+          live=$(curl -sf --max-time 30 "https://ken-n7.github.io/reLiveTV/schedules/index.json" | count || echo 0)
+          echo "channels: $new now, $live published"
+          [ "$new" -gt 0 ] && [ "$new" -ge $((live / 2)) ] || { echo "::error::far fewer channels than published"; exit 1; }
 
       # The artifact name carries the attempt number: with the default name, re-running a
       # failed deploy uploads a second "github-pages" artifact and deploy-pages refuses both.
-      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           name: github-pages-${{ github.run_attempt }}
           path: site
+      - run: sleep 15 # a just-uploaded artifact is sometimes not listed yet: 8 of 53 deploys failed on that
       - id: deploy
-        continue-on-error: true # a just-uploaded artifact is sometimes not listed yet; retried below
+        continue-on-error: true # retried below
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
         with:
           artifact_name: github-pages-${{ github.run_attempt }}
@@ -101,11 +113,12 @@ jobs:
         with:
           artifact_name: github-pages-${{ github.run_attempt }}
 
-      - name: Monthly keep-alive commit
-        # GitHub disables scheduled workflows after 60 days without repository activity.
-        if: github.event_name == 'schedule'
+      - name: Keep-alive commit
+        # GitHub turns scheduled workflows off after 60 days without a commit. Goes by the last
+        # commit's age and runs after a failed deploy too, so one bad day can't skip it.
+        if: ${{ !cancelled() && github.event_name == 'schedule' }}
         run: |
-          [ "$(date -u +%d)" = "01" ] || exit 0
+          [ $(( $(date +%s) - $(git log -1 --format=%ct) )) -gt $((30 * 86400)) ] || exit 0
           date -u +%Y-%m-%d > .github/schedules-alive
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"

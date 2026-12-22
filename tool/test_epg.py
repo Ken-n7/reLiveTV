@@ -5,6 +5,7 @@ import tempfile
 
 sys.path.insert(0, os.path.dirname(__file__))
 from epg_channels import build  # noqa: E402
+from grab_report import report  # noqa: E402
 from split_epg import parse_time, publish, split  # noqa: E402
 import json  # noqa: E402
 from pathlib import Path  # noqa: E402
@@ -94,7 +95,19 @@ def test_split():
     assert [p[2] for p in out["A.ph"]] == ["Now news", "Next"], out  # fullest feed, cleaned, finished/far dropped
 
 
+def test_report():
+    rows = report([
+        "[info]   [1/3] good.com (en) - A.us@SD - Dec 22, 2026 (12 programs)",
+        "[info]   [2/3] dead.com (pl) - B.pl@SD - Dec 22, 2026 (0 programs)",
+        "[info]     ERR: Request failed with status code 403",
+        "    timeout: 20000,",
+        "[info]   [3/3] good.com (en) - A.us@SD - Dec 23, 2026 (1 program)",
+    ])
+    assert rows == [("dead.com", 1, 1, 0, "Request failed with status code 403"), ("good.com", 2, 0, 13, "")], rows
+
+
 if __name__ == "__main__":
+    test_report()
     test_build()
     test_languages()
     test_publish()

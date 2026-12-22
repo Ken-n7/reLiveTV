@@ -13,13 +13,13 @@ plex.tv
 tv.blue.ch
 sky.com
 mi.tv
-m.tv.sms.cz
+# m.tv.sms.cz removed 2026-12-23: its TLS certificate setup is refused by Node
 # tvtv.us removed 2026-11-02: blocks every scraper (HTTP 403), even from home connections
 tvpassport.com
 tvguide.com
-tv.mail.ru
+# tv.mail.ru removed 2026-12-23: every request times out or is a 404
 gatotv.com
-tvprofil.com
+# tvprofil.com removed 2026-12-23: blocks every request (HTTP 403)
 tv.sfr.fr
 teleboy.ch
 programtv.onet.pl
