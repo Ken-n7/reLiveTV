@@ -20,6 +20,7 @@ import 'package:tv_channels/player.dart';
 import 'package:tv_channels/schedule.dart';
 import 'package:tv_channels/schedule_view.dart';
 import 'package:tv_channels/settings.dart';
+import 'package:tv_channels/theme.dart';
 
 Future<void> waitFor(WidgetTester t, Finder f, {int seconds = 90}) async {
   for (var i = 0; i < seconds * 5; i++) {
@@ -93,8 +94,8 @@ void main() {
     });
     await resize(t, const Size(1300, 760)); // expanded: like the laptop window
     app.main();
-    await waitFor(t, find.byIcon(Icons.explore_outlined));
-    await t.tap(find.byIcon(Icons.explore_outlined));
+    await waitFor(t, find.text('Discover'));
+    await t.tap(find.text('Discover')); // already there on a first launch
     await waitFor(t, find.text('News'));
 
     // ---- expanded (≥ 1200): side rail, 280 px cards
@@ -233,8 +234,16 @@ void main() {
     expect(find.byTooltip('Search'), findsNothing, reason: 'separate search page is gone');
     await t.enterText(searchField, 'news');
     await wait(t, 800);
-    expect(find.textContaining(RegExp(r'^\d+ channels?$')), findsOneWidget);
+    expect(find.textContaining(RegExp(r'^[\d,]+ channels?$')), findsOneWidget);
     await shot(t, 'search');
+
+    // turning a phone sideways swaps the bottom bar for the rail: the search survives it
+    await resize(t, const Size(400, 760));
+    expect(find.byType(NavigationBar), findsOneWidget);
+    expect(t.widget<TextField>(searchField).controller!.text, 'news');
+    await resize(t, const Size(1300, 760));
+    expect(t.widget<TextField>(searchField).controller!.text, 'news');
+    await t.tap(searchField);
 
     // Esc clears the search, rows come back
     await t.sendKeyEvent(LogicalKeyboardKey.escape);
@@ -307,7 +316,7 @@ void main() {
         await resize(t, const Size(1300, 760));
         openChannel(smni);
         await waitFor(t, find.text('Test show now'), seconds: 20);
-        expect(find.textContaining('LIVE'), findsWidgets);
+        expect(find.descendant(of: find.byType(SchedulePanel), matching: find.byType(Tally)), findsOneWidget, reason: 'the programme on air has the light');
         expect(find.text('Test show next'), findsOneWidget);
         expect(find.textContaining('Times: My time'), findsOneWidget);
         final screen = t.view.physicalSize;

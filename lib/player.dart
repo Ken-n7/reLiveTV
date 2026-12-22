@@ -10,11 +10,12 @@ import 'package:media_kit_video/media_kit_video.dart';
 import 'catalog.dart';
 import 'failover.dart';
 import 'layout.dart';
-import 'main.dart' show Logo, MyListButton, card, channelSubtitle;
+import 'main.dart' show LogoTile, MyListButton, SheetTitle, channelSubtitle;
 import 'motion.dart';
 import 'platform.dart' show isTv;
 import 'schedule_view.dart';
 import 'settings.dart';
+import 'theme.dart';
 
 final navigatorKey = GlobalKey<NavigatorState>();
 
@@ -90,7 +91,7 @@ class Playback extends ChangeNotifier {
     if (_cacheEnd >= edge - _liveSlack) {
       final safe = _cacheEnd - const Duration(seconds: 1);
       final target = edge < safe ? edge : safe;
-      // as live as this connection gets: the clock restarts here, so the badge says LIVE
+      // as live as this connection gets: the clock restarts here, so the badge says Live
       _edgeAt = DateTime.now();
       _edgePos = target;
       player.seek(target);
@@ -389,23 +390,31 @@ class _GrowRoute extends PageRoute<void> {
 /// Leaves the watch page; playback continues in the mini player.
 void minimize(BuildContext pageContext) => Navigator.of(pageContext).maybePop();
 
+/// The tally light and "Live", or how far behind the broadcast the picture is.
 class LiveBadge extends StatelessWidget {
-  const LiveBadge({super.key});
+  final Duration? behind; // null = live
+  const LiveBadge({super.key, this.behind});
   @override
-  Widget build(BuildContext context) => Container(
-    margin: const EdgeInsets.symmetric(horizontal: 8),
-    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-    decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(3)),
-    child: const Text(
-      '● LIVE',
-      style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.black),
-    ),
-  );
+  Widget build(BuildContext context) {
+    const style = TextStyle(fontSize: 13, fontWeight: FontWeight.w500, color: text, fontFeatures: tabular);
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Tally(on: behind == null),
+          const SizedBox(width: 8),
+          Text(behind == null ? 'Live' : 'Go live', style: style),
+          if (behind case final b?) ...[const SizedBox(width: 8), Text(behindLabel(b), style: style.copyWith(color: text2))],
+        ],
+      ),
+    );
+  }
 }
 
-/// Live TV's seek bar, as on a YouTube live stream: the LIVE badge, and once there is
+/// Live TV's seek bar, as on a YouTube live stream: the live badge, and once there is
 /// something to rewind into, a bar from the oldest picture still on this device to now.
-/// Behind the broadcast the badge turns grey, shows the delay, and a tap catches up.
+/// Behind the broadcast the light goes grey, the delay shows, and a tap catches up.
 class DvrBar extends StatefulWidget {
   const DvrBar({super.key});
   @override
@@ -449,34 +458,8 @@ class _DvrBarState extends State<DvrBar> {
             excludeSemantics: true,
             child: InkWell(
               onTap: playback.goLive,
-              borderRadius: BorderRadius.circular(3),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Container(
-                    margin: const EdgeInsets.only(left: 8),
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                    decoration: BoxDecoration(color: Colors.white24, borderRadius: BorderRadius.circular(3)),
-                    child: const Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          'GO LIVE',
-                          style: TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.white),
-                        ),
-                        Icon(Icons.skip_next, size: 14, color: Colors.white),
-                      ],
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                    child: Text(
-                      behindLabel(behind),
-                      style: const TextStyle(fontSize: 12, color: Colors.white, fontFeatures: [FontFeature.tabularFigures()]),
-                    ),
-                  ),
-                ],
-              ),
+              borderRadius: BorderRadius.circular(radiusS),
+              child: LiveBadge(behind: behind),
             ),
           ),
         Expanded(
@@ -487,9 +470,9 @@ class _DvrBarState extends State<DvrBar> {
                   child: SliderTheme(
                     data: SliderThemeData(
                       trackHeight: 3,
-                      activeTrackColor: Colors.white,
+                      activeTrackColor: live ? onAir : text,
                       inactiveTrackColor: Colors.white24,
-                      thumbColor: Colors.white,
+                      thumbColor: live ? onAir : text,
                       overlayColor: Colors.white24,
                       thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
                       overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
@@ -515,12 +498,13 @@ class _DvrBarState extends State<DvrBar> {
 void showQualitySheet() {
   showModalBottomSheet(
     context: navigatorKey.currentContext!,
-    backgroundColor: const Color(0xFF212121),
+    showDragHandle: true,
     builder: (sheet) => ListenableBuilder(
       listenable: playback,
       builder: (_, _) {
         Widget option(String label, VideoTrack? q) => ListTile(
-          leading: Icon(playback.quality == q ? Icons.check : null),
+          leading: Icon(playback.quality == q ? Icons.check : null, size: 18),
+          minLeadingWidth: 18,
           title: Text(label),
           onTap: () {
             playback.setQuality(q);
@@ -530,16 +514,15 @@ void showQualitySheet() {
         return SafeArea(
           child: Column(
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const ListTile(
-                title: Text('Quality', style: TextStyle(fontWeight: FontWeight.bold)),
-              ),
+              const SheetTitle('Quality'),
               option('Auto', null),
               for (final q in playback.qualities) option('${q.h}p', q),
               if (playback.qualities.length < 2)
-                const ListTile(
-                  dense: true,
-                  title: Text('This stream has only one quality.', style: TextStyle(color: Colors.white54)),
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(16, 4, 16, 16),
+                  child: Text('This stream has only one quality', style: meta),
                 ),
             ],
           ),
@@ -565,7 +548,7 @@ class _PlayerPageState extends State<PlayerPage> {
       // any way of leaving (back button, chevron, i key) shrinks to the mini player
       onPopInvokedWithResult: (didPop, _) => didPop ? playback.setMini(true) : null,
       child: Scaffold(
-        backgroundColor: Colors.black,
+        backgroundColor: deep,
         body: SafeArea(
           child: ListenableBuilder(
             listenable: Listenable.merge([playback, theater]),
@@ -637,12 +620,12 @@ class _PlayerPageState extends State<PlayerPage> {
           // one slim column: name + My List, then the schedule, no floating cards
           Container(
             width: (w * 0.36).clamp(260.0, 340.0),
-            color: const Color(0xFF141414),
+            color: card,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 8, 6, 6),
+                  padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
                   child: Row(
                     children: [
                       Expanded(
@@ -653,13 +636,13 @@ class _PlayerPageState extends State<PlayerPage> {
                               c.name,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
                             ),
                             Text(
                               channelSubtitle(c),
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(fontSize: 11, color: Colors.white60),
+                              style: const TextStyle(fontSize: 12, color: text2),
                             ),
                           ],
                         ),
@@ -669,7 +652,7 @@ class _PlayerPageState extends State<PlayerPage> {
                   ),
                 ),
                 if (c.streams.length > 1) _sources(c, dense: true),
-                const Divider(height: 1, color: Colors.white12),
+                const Divider(),
                 Expanded(child: SchedulePanel(c, compact: true)),
               ],
             ),
@@ -857,7 +840,7 @@ class _PlayerPageState extends State<PlayerPage> {
   /// A row of source chips (shown when a channel has several streams).
   Widget _sources(Channel c, {bool dense = false}) => SingleChildScrollView(
     scrollDirection: Axis.horizontal,
-    padding: dense ? const EdgeInsets.fromLTRB(12, 0, 12, 6) : EdgeInsets.zero,
+    padding: dense ? const EdgeInsets.fromLTRB(12, 0, 12, 8) : EdgeInsets.zero,
     child: Row(
       children: [
         for (var i = 0; i < c.streams.length; i++)
@@ -865,7 +848,7 @@ class _PlayerPageState extends State<PlayerPage> {
             padding: const EdgeInsets.only(right: 8),
             child: ChoiceChip(
               visualDensity: dense ? VisualDensity.compact : null,
-              label: Text(['Source ${i + 1}', ?c.streams[i].quality, ...c.streams[i].labels].join(' · '), style: dense ? const TextStyle(fontSize: 11) : null),
+              label: Text(['Source ${i + 1}', ?c.streams[i].quality, ...c.streams[i].labels].join(' · '), style: dense ? const TextStyle(fontSize: 12) : null),
               selected: playback.streamIndex == i,
               onSelected: (_) => playback.playSource(i),
             ),
@@ -874,57 +857,42 @@ class _PlayerPageState extends State<PlayerPage> {
     ),
   );
 
-  /// Name, country/categories, logo + My List, and source chips. [compact] for the
-  /// narrow side panel on phones held sideways.
+  /// Logo, name, network and country, My List, and source chips. [compact]: closer to the
+  /// edges, under a theater video.
   Widget _info(Channel c, {bool compact = false}) {
     return Padding(
-      padding: compact ? const EdgeInsets.fromLTRB(4, 12, 12, 8) : const EdgeInsets.fromLTRB(16, 12, 16, 12),
+      padding: EdgeInsets.fromLTRB(16, compact ? 12 : 16, 16, 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
-          Text(
-            c.name,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: compact ? 17 : 20, fontWeight: FontWeight.bold),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            channelSubtitle(c),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(color: Colors.white60, fontSize: 13),
-          ),
-          SizedBox(height: compact ? 8 : 12),
           Row(
             children: [
-              if (!compact) ...[
-                Container(
-                  width: 40,
-                  height: 40,
-                  padding: const EdgeInsets.all(4),
-                  decoration: const BoxDecoration(color: card, shape: BoxShape.circle),
-                  child: c.logo == null
-                      ? const Icon(Icons.live_tv, size: 20)
-                      : ClipOval(
-                          child: Logo(c.logo!, fallback: const Icon(Icons.live_tv, size: 20)),
-                        ),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(radiusS),
+                child: SizedBox(width: 80, height: 45, child: LogoTile(c, pad: 6)),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(c.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: pageTitle),
+                    const SizedBox(height: 2),
+                    Text(
+                      [if (c.network != c.name) ?c.network, channelSubtitle(c)].where((s) => s.isNotEmpty).join(' · '),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: meta,
+                    ),
+                  ],
                 ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    c.network ?? c.name,
-                    style: const TextStyle(fontWeight: FontWeight.w600),
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-              ] else
-                const Spacer(),
+              ),
+              const SizedBox(width: 12),
               MyListButton(c),
             ],
           ),
-          if (c.streams.length > 1) ...[const SizedBox(height: 10), _sources(c)],
+          if (c.streams.length > 1) ...[const SizedBox(height: 12), _sources(c)],
         ],
       ),
     );
@@ -943,7 +911,7 @@ class StatusOverlay extends StatelessWidget {
         return const IgnorePointer(
           child: ColoredBox(
             color: Colors.black87,
-            child: Center(child: Text('No streams for this channel.')),
+            child: Center(child: Text('No streams for this channel')),
           ),
         );
       case PlayStatus.failed:
@@ -956,23 +924,23 @@ class StatusOverlay extends StatelessWidget {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Text(
-                    "This channel isn't responding right now.",
-                    textAlign: TextAlign.center,
-                    style: TextStyle(fontWeight: FontWeight.w600),
-                  ),
+                  const Text("This channel isn't responding right now", textAlign: TextAlign.center, style: sectionTitle),
                   const SizedBox(height: 4),
                   Text(
-                    'Tried ${n == 1 ? 'its source' : 'all $n sources'}, ${Failover.attemptsPerSource} times each.',
+                    'Tried ${n == 1 ? 'its source' : 'all $n sources'}, ${Failover.attemptsPerSource} times each',
                     textAlign: TextAlign.center,
-                    style: const TextStyle(color: Colors.white60, fontSize: 13),
+                    style: meta,
                   ),
-                  const SizedBox(height: 12),
-                  FilledButton.icon(
-                    style: FilledButton.styleFrom(backgroundColor: Colors.white, foregroundColor: Colors.black),
-                    onPressed: () => playback.play(c),
-                    icon: const Icon(Icons.refresh),
-                    label: const Text('Try again'),
+                  const SizedBox(height: 16),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      FilledButton(onPressed: () => playback.play(c), child: const Text('Try again')),
+                      if (playback.canStep) ...[
+                        const SizedBox(width: 8),
+                        TextButton(onPressed: () => playback.step(1), child: const Text('Next channel')),
+                      ],
+                    ],
                   ),
                 ],
               ),
@@ -986,11 +954,11 @@ class StatusOverlay extends StatelessWidget {
             alignment: Alignment.topCenter,
             child: Container(
               margin: const EdgeInsets.only(top: 12),
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-              decoration: BoxDecoration(color: Colors.black87, borderRadius: BorderRadius.circular(16)),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(color: Colors.black87, borderRadius: BorderRadius.circular(radiusS)),
               child: Text(
                 'Reconnecting… try ${playback.attempt} of ${Failover.attemptsPerSource}${n > 1 ? ' · source ${playback.sourceNumber} of $n' : ''}',
-                style: const TextStyle(fontSize: 12),
+                style: const TextStyle(fontSize: 13),
               ),
             ),
           ),
@@ -1055,46 +1023,57 @@ class _ChannelBannerState extends State<ChannelBanner> {
     final c = playback.channel;
     if (c == null) return const SizedBox.shrink();
     return IgnorePointer(
-      child: AnimatedOpacity(
-        opacity: _show ? 1 : 0,
+      child: AnimatedSwitcher(
         duration: motion(context, Durations.medium1),
-        curve: Easing.standard,
-        child: Align(
-          alignment: Alignment.bottomCenter,
-          child: DecoratedBox(
-            decoration: const BoxDecoration(
-              gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Colors.transparent, Colors.black87]),
-            ),
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(24, 48, 24, 16),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      if (c.logo != null) ...[
-                        SizedBox(width: 56, height: 36, child: Logo(c.logo!, fallback: const SizedBox.shrink())),
-                        const SizedBox(width: 16),
-                      ],
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+        // gone, not just invisible: the bar would otherwise keep ticking under the picture
+        child: !_show
+            ? const SizedBox.shrink()
+            : Align(
+                alignment: Alignment.bottomCenter,
+                child: DecoratedBox(
+                  decoration: const BoxDecoration(
+                    gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Colors.transparent, Colors.black87]),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(24, 48, 24, 16),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
                           children: [
-                            Text(c.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
-                            Text(channelSubtitle(c), maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white70)),
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(radiusS),
+                              child: SizedBox(width: 96, height: 54, child: LogoTile(c, pad: 8)),
+                            ),
+                            const SizedBox(width: 16),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(c.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: pageTitle),
+                                  const SizedBox(height: 4),
+                                  OnNow(
+                                    c,
+                                    builder: (_, now) => Text(
+                                      now?.title ?? channelSubtitle(c),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(fontSize: 16, color: text),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
                           ],
                         ),
-                      ),
-                    ],
+                        const SizedBox(height: 8),
+                        const ExcludeFocus(child: DvrBar()),
+                      ],
+                    ),
                   ),
-                  const SizedBox(height: 8),
-                  const ExcludeFocus(child: DvrBar()),
-                ],
+                ),
               ),
-            ),
-          ),
-        ),
       ),
     );
   }
@@ -1141,9 +1120,9 @@ class _MiniCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Material(
-      color: card,
+      color: raised,
       elevation: 12,
-      borderRadius: BorderRadius.circular(10),
+      borderRadius: BorderRadius.circular(radiusM),
       clipBehavior: Clip.antiAlias,
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -1160,7 +1139,7 @@ class _MiniCard extends StatelessWidget {
             height: _miniBarHeight,
             child: Row(
               children: [
-                const SizedBox(width: 10),
+                const SizedBox(width: 12),
                 Expanded(
                   child: GestureDetector(
                     onTap: () => openChannel(c),
@@ -1168,7 +1147,7 @@ class _MiniCard extends StatelessWidget {
                       c.name,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                      style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
                     ),
                   ),
                 ),

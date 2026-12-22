@@ -64,7 +64,7 @@ class Channel {
   final String? id; // null = stream with no entry in channels.json
   String get key => id ?? 'title:$name'; // stable across launches, used for My List
   final String name;
-  final String? logo, countryCode, countryName, flag, network, website, launched, format, timezone;
+  final String? logo, countryCode, countryName, network, website, launched, format, timezone;
   final List<String> categories, altNames, owners, languages, areas, feeds; // display names
   final List<StreamSource> streams;
   Channel({
@@ -73,7 +73,6 @@ class Channel {
     this.logo,
     this.countryCode,
     this.countryName,
-    this.flag,
     this.network,
     this.website,
     this.launched,
@@ -116,7 +115,6 @@ class Channel {
       logo: j['lo'] as String?,
       countryCode: cc,
       countryName: countries[cc]?.name,
-      flag: countries[cc]?.flag,
       network: j['nw'] as String?,
       website: j['w'] as String?,
       launched: j['la'] as String?,
@@ -157,6 +155,9 @@ class Catalog {
     required this.replacedBy,
     required this.builtAt,
   });
+
+  /// Channels by [Channel.key], for My List and recently watched.
+  late final Map<String, Channel> byKey = {for (final c in channels) c.key: c};
 
   /// code → "🇵🇭 Philippines", sorted by name.
   late final Map<String, String> countries = Map.fromEntries(
@@ -301,7 +302,6 @@ Catalog buildCatalog(String Function(String name) read) {
       logo: logos[id]?.url,
       countryCode: countries.containsKey(cc) ? cc : null,
       countryName: countries[cc]?.name,
-      flag: countries[cc]?.flag,
       network: cleanText(c['network']),
       website: safeUrl(c['website']),
       launched: cleanText(c['launched'], 10)?.split('-').first,
@@ -356,9 +356,19 @@ Catalog buildCatalog(String Function(String name) read) {
   );
 }
 
+/// [items] grouped by [rank] (0 ≤ rank < [ranks]), lowest first, keeping their order inside
+/// each group. List.sort isn't stable, so sorting by rank alone would shuffle the A–Z order.
+List<T> _ranked<T>(Iterable<T> items, int ranks, int Function(T) rank) {
+  final groups = List.generate(ranks, (_) => <T>[]);
+  for (final x in items) {
+    groups[rank(x)].add(x);
+  }
+  return [for (final g in groups) ...g];
+}
+
 /// What Discover shows for a search and filters. Every typed word must match
 /// (name, other names, network, owners, country, broadcast area, language).
-/// Names starting with the query come first, then names containing it.
+/// Names starting with the query come first, then names containing it, A–Z in each.
 List<Channel> filterChannels(Catalog cat, {String query = '', String? country, String? region, String? language, String? category}) {
   final q = query.trim().toLowerCase();
   final words = q.split(RegExp(r'\s+')).where((w) => w.isNotEmpty).toList();
@@ -373,12 +383,48 @@ List<Channel> filterChannels(Catalog cat, {String query = '', String? country, S
         c,
   ];
   if (q.isEmpty) return hits;
+  return _ranked(hits, 3, (c) {
+    final i = c.searchText.indexOf(q); // starts with the name, lower-cased
+    return i == 0 ? 0 : (i > 0 && i < c.name.length ? 1 : 2);
+  });
+}
+
+/// The country to put first in Discover: where more than half of the viewer's own channels
+/// ([keys]: saved and watched) are from, else the device's region.
+String? homeCountry(Catalog cat, Iterable<String> keys, String? deviceRegion) {
+  final own = [for (final k in keys) ?cat.byKey[k]?.countryCode];
+  for (final cc in own.toSet()) {
+    if (own.where((c) => c == cc).length * 2 > own.length) return cc;
+  }
+  return cat.countryInfo.containsKey(deviceRegion) ? deviceRegion : null;
+}
+
+/// One sideways row in Discover: a country (when [country] is set) or a category.
+typedef BrowseRow = ({String title, String? country, List<Channel> channels});
+
+/// Discover's rows: the viewer's country, then categories, biggest first ("General" says
+/// nothing about a channel, so it goes last). Each row starts with what is most likely to
+/// play here: with a logo, not geo-blocked, from [home], on air all day.
+List<BrowseRow> browseRows(Catalog cat, String? home) {
   int rank(Channel c) {
-    final n = c.name.toLowerCase();
-    return n.startsWith(q) ? 0 : (n.contains(q) ? 1 : 2);
+    final local = c.countryCode == home;
+    final badges = c.badges;
+    return (c.logo == null ? 8 : 0) + (!local && badges.contains('Geo-blocked') ? 4 : 0) + (local ? 0 : 2) + (badges.contains('Not 24/7') ? 1 : 0);
   }
 
-  return hits..sort((a, b) => rank(a) - rank(b)); // List.sort is stable enough here: ties keep A–Z order
+  final best = _ranked(cat.channels, 16, rank);
+  final byCategory = <String, List<Channel>>{};
+  for (final c in best) {
+    for (final k in c.categories) {
+      (byCategory[k] ??= []).add(c);
+    }
+  }
+  int size(MapEntry<String, List<Channel>> e) => e.key == 'General' ? 0 : e.value.length;
+  final local = home == null ? const <Channel>[] : [for (final c in best) if (c.countryCode == home) c];
+  return [
+    if (local.isNotEmpty) (title: cat.countryInfo[home]!.name, country: home, channels: local),
+    for (final e in byCategory.entries.toList()..sort((a, b) => size(b) - size(a))) (title: e.key, country: null, channels: e.value),
+  ];
 }
 
 /// The channel [d] places after the one with [key] in [lineup], wrapping around

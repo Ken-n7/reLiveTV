@@ -3,8 +3,54 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import 'catalog.dart';
-import 'main.dart' show store;
+import 'main.dart' show SheetTitle, store;
 import 'schedule.dart';
+import 'theme.dart';
+
+/// Rebuilds [builder] with the programme on air on [c] now; null while that isn't known, or
+/// when the channel has no schedule.
+class OnNow extends StatefulWidget {
+  final Channel c;
+  final Widget Function(BuildContext context, Programme? now) builder;
+  const OnNow(this.c, {super.key, required this.builder});
+  @override
+  State<OnNow> createState() => _OnNowState();
+}
+
+class _OnNowState extends State<OnNow> {
+  List<Programme> _programmes = const [];
+  late final Timer _tick = Timer.periodic(const Duration(seconds: 30), (_) => _programmes.isEmpty ? null : setState(() {}));
+
+  @override
+  void initState() {
+    super.initState();
+    _tick; // start ticking
+    _load();
+  }
+
+  @override
+  void didUpdateWidget(OnNow old) {
+    super.didUpdateWidget(old);
+    if (old.c.id == widget.c.id) return;
+    _programmes = const [];
+    _load();
+  }
+
+  Future<void> _load() async {
+    final id = widget.c.id;
+    final data = await schedules.load(id);
+    if (mounted && widget.c.id == id && data.programmes.isNotEmpty) setState(() => _programmes = data.programmes);
+  }
+
+  @override
+  void dispose() {
+    _tick.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(context, nowNext(_programmes, DateTime.now().toUtc()).now);
+}
 
 /// The channel's schedule: "Schedule" header with the time-zone choice, then the
 /// programmes from now on, grouped by day, the live one highlighted. On wide screens
@@ -89,15 +135,13 @@ class _SchedulePanelState extends State<SchedulePanel> {
         }
 
         final compact = widget.compact;
+        final edge = compact ? 12.0 : 16.0;
         final header = Padding(
-          padding: compact ? const EdgeInsets.fromLTRB(12, 4, 4, 0) : const EdgeInsets.fromLTRB(16, 12, 8, 4),
+          padding: compact ? const EdgeInsets.fromLTRB(12, 4, 4, 0) : const EdgeInsets.fromLTRB(16, 8, 4, 0),
           child: Row(
             children: [
               // the title keeps its width; on narrow panels the time-zone button shortens instead
-              Text(
-                'Schedule',
-                style: TextStyle(fontSize: compact ? 14 : 17, fontWeight: FontWeight.bold),
-              ),
+              Text('Schedule', style: sectionTitle.copyWith(fontSize: compact ? 14 : null)),
               const SizedBox(width: 8),
               const Spacer(),
               // listings exist in several languages: let the viewer pick (remembered on the device)
@@ -111,29 +155,27 @@ class _SchedulePanelState extends State<SchedulePanel> {
                   }),
                   itemBuilder: (_) => [for (final l in data.langs) PopupMenuItem(value: l, child: Text(languageName(l)))],
                   child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
                     child: compact
-                        ? const Icon(Icons.translate, size: 18)
+                        ? const Icon(Icons.translate, size: 18, color: text2)
                         : Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              const Icon(Icons.translate, size: 16),
+                              Text(languageName(data.lang ?? data.langs.first), style: meta.copyWith(fontWeight: FontWeight.w500)),
                               const SizedBox(width: 4),
-                              Text(languageName(data.lang ?? data.langs.first), style: const TextStyle(fontSize: 13)),
-                              const Icon(Icons.arrow_drop_down, size: 18),
+                              const Icon(Icons.expand_more, size: 16, color: text3),
                             ],
                           ),
                   ),
                 ),
               if (upcoming.isNotEmpty && compact)
-                IconButton(visualDensity: VisualDensity.compact, iconSize: 18, tooltip: 'Times: $label', icon: const Icon(Icons.schedule), onPressed: pickZone)
+                IconButton(visualDensity: VisualDensity.compact, iconSize: 18, color: text2, tooltip: 'Times: $label', icon: const Icon(Icons.schedule), onPressed: pickZone)
               else if (upcoming.isNotEmpty)
                 Flexible(
                   flex: 100,
-                  child: TextButton.icon(
-                    icon: const Icon(Icons.schedule, size: 16),
-                    label: Text('Times: $label', overflow: TextOverflow.ellipsis),
+                  child: TextButton(
                     onPressed: pickZone,
+                    child: Text('Times: $label', overflow: TextOverflow.ellipsis),
                   ),
                 ),
             ],
@@ -145,10 +187,7 @@ class _SchedulePanelState extends State<SchedulePanel> {
           body = const Padding(
             padding: EdgeInsets.all(24),
             child: Center(
-              child: SizedBox(
-                width: 120,
-                child: LinearProgressIndicator(minHeight: 2, color: Colors.white, backgroundColor: Colors.white12),
-              ),
+              child: SizedBox(width: 120, child: LinearProgressIndicator()),
             ),
           );
         } else if (upcoming.isEmpty) {
@@ -158,10 +197,10 @@ class _SchedulePanelState extends State<SchedulePanel> {
           final rows = <Widget>[
             if (channelOff != null && channelOff != deviceOff && off != channelOff)
               Padding(
-                padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                padding: EdgeInsets.fromLTRB(edge, 0, edge, 4),
                 child: Text(
                   "It's ${_time(context, now, channelOff)} in ${_city(widget.c.timezone!)}",
-                  style: const TextStyle(fontSize: 12, color: Colors.white54),
+                  style: const TextStyle(fontSize: 12, color: text2),
                 ),
               ),
           ];
@@ -170,7 +209,12 @@ class _SchedulePanelState extends State<SchedulePanel> {
             final day = _day(context, wallClock(p.start.isBefore(now) ? now : p.start, off), today);
             if (day != lastDay) {
               lastDay = day;
-              rows.add(_DayHeader(day));
+              rows.add(
+                Padding(
+                  padding: EdgeInsets.fromLTRB(edge, 12, edge, 8),
+                  child: Text(day, style: meta.copyWith(fontWeight: FontWeight.w500)),
+                ),
+              );
             }
             rows.add(
               _ProgrammeRow(compact: compact, p, live: !p.start.isAfter(now), start: _time(context, p.start, off), stop: _time(context, p.stop, off), now: now),
@@ -184,12 +228,13 @@ class _SchedulePanelState extends State<SchedulePanel> {
         }
 
         // in the side panel everything below the header scrolls, so a short panel never overflows
-        final content = widget.embedded || body is Expanded ? body : Expanded(child: SingleChildScrollView(child: body));
+        // and without a schedule the panel is only as tall as its two lines
+        final content = widget.embedded || body is Expanded ? body : Flexible(child: SingleChildScrollView(child: body));
         return Container(
-          decoration: compact ? null : BoxDecoration(color: const Color(0xFF181818), borderRadius: BorderRadius.circular(12)),
+          decoration: compact ? null : BoxDecoration(color: card, borderRadius: BorderRadius.circular(radiusM), border: Border.all(color: hairline)),
           clipBehavior: compact ? Clip.none : Clip.antiAlias, // nothing to clip without the card
           child: Column(
-            mainAxisSize: widget.embedded ? MainAxisSize.min : MainAxisSize.max,
+            mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [header, content],
           ),
@@ -203,32 +248,14 @@ class _NoSchedule extends StatelessWidget {
   const _NoSchedule();
   @override
   Widget build(BuildContext context) => const Padding(
-    padding: EdgeInsets.fromLTRB(16, 20, 16, 28),
+    padding: EdgeInsets.fromLTRB(16, 4, 16, 24),
     child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Icon(Icons.event_busy_outlined, size: 36, color: Colors.white38),
-        SizedBox(height: 10),
-        Text('No schedule available', style: TextStyle(fontWeight: FontWeight.w600)),
+        Text('No schedule available', style: TextStyle(fontSize: 14)),
         SizedBox(height: 4),
-        Text(
-          "iptv-org doesn't list this channel's programmes yet.",
-          textAlign: TextAlign.center,
-          style: TextStyle(fontSize: 12, color: Colors.white54),
-        ),
+        Text('No listings site we read covers this channel yet', style: meta),
       ],
-    ),
-  );
-}
-
-class _DayHeader extends StatelessWidget {
-  final String label;
-  const _DayHeader(this.label);
-  @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
-    child: Text(
-      label.toUpperCase(),
-      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, letterSpacing: 1.2, color: Colors.white54),
     ),
   );
 }
@@ -239,7 +266,7 @@ String _duration(Duration d) {
   return h == 0 ? '${m}m' : (m == 0 ? '${h}h' : '${h}h ${m}m');
 }
 
-/// One programme: time, title, length. The live one gets a LIVE tag, a
+/// One programme: time, title, length. The one on air gets the tally light, a
 /// progress bar and the time left.
 class _ProgrammeRow extends StatelessWidget {
   final Programme p;
@@ -251,21 +278,16 @@ class _ProgrammeRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final length = p.stop.difference(p.start);
     final k = compact ? 0.88 : 1.0; // smaller type on a phone held sideways
+    final figures = TextStyle(fontSize: 13 * k, color: text2, fontFeatures: tabular);
     if (!live) {
       return Padding(
-        padding: EdgeInsets.symmetric(horizontal: compact ? 12 : 16, vertical: compact ? 5 : 7),
+        padding: EdgeInsets.symmetric(horizontal: compact ? 12 : 16, vertical: compact ? 4 : 8),
         child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
+          crossAxisAlignment: CrossAxisAlignment.baseline,
+          textBaseline: TextBaseline.alphabetic,
           children: [
-            SizedBox(
-              width: compact ? 62 : 72,
-              child: Text(
-                start,
-                style: TextStyle(fontSize: 13 * k, color: Colors.white70),
-              ),
-            ),
+            SizedBox(width: compact ? 60 : 72, child: Text(start, style: figures)),
             Expanded(
               child: Text(
                 p.title,
@@ -275,41 +297,29 @@ class _ProgrammeRow extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 8),
-            Text(_duration(length), style: const TextStyle(fontSize: 12, color: Colors.white38)),
+            Text(_duration(p.stop.difference(p.start)), style: figures.copyWith(color: text3)),
           ],
         ),
       );
     }
-    final left = p.stop.difference(now);
+    // the box sticks out so that its text lines up with the rows below
+    final gap = compact ? 4.0 : 8.0;
     return Container(
-      margin: compact ? const EdgeInsets.fromLTRB(6, 2, 6, 4) : const EdgeInsets.fromLTRB(8, 2, 8, 6),
-      padding: compact ? const EdgeInsets.fromLTRB(10, 8, 10, 9) : const EdgeInsets.fromLTRB(12, 10, 12, 12),
-      decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.08),
-        borderRadius: BorderRadius.circular(10),
-        border: const Border(left: BorderSide(color: Colors.white, width: 3)),
-      ),
+      margin: EdgeInsets.fromLTRB(gap, 0, gap, 8),
+      padding: const EdgeInsets.all(8),
+      decoration: BoxDecoration(color: raised, borderRadius: BorderRadius.circular(radiusS)),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(3)),
-                child: const Text(
-                  '● LIVE',
-                  style: TextStyle(fontSize: 10, fontWeight: FontWeight.bold, color: Colors.black),
-                ),
-              ),
+              Semantics(label: 'Live', child: const Tally()),
               const SizedBox(width: 8),
-              Expanded(
-                child: Text('$start – $stop', style: const TextStyle(fontSize: 12, color: Colors.white70)),
-              ),
-              Text('${_duration(left)} left', style: const TextStyle(fontSize: 12, color: Colors.white54)),
+              Expanded(child: Text('$start – $stop', style: figures)),
+              Text('${_duration(p.stop.difference(now))} left', style: figures),
             ],
           ),
-          const SizedBox(height: 6),
+          const SizedBox(height: 4),
           Text(
             p.title,
             maxLines: 2,
@@ -317,15 +327,7 @@ class _ProgrammeRow extends StatelessWidget {
             style: TextStyle(fontSize: 16 * k, fontWeight: FontWeight.w600),
           ),
           const SizedBox(height: 8),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(2),
-            child: LinearProgressIndicator(
-              value: (now.difference(p.start).inSeconds / length.inSeconds).clamp(0.0, 1.0),
-              minHeight: 3,
-              color: Colors.white,
-              backgroundColor: Colors.white12,
-            ),
-          ),
+          AirProgress(p.progressAt(now)),
         ],
       ),
     );
@@ -359,14 +361,9 @@ class _ZoneSheetState extends State<_ZoneSheet> {
     return SizedBox(
       height: MediaQuery.sizeOf(context).height * 0.75,
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Padding(
-            padding: EdgeInsets.fromLTRB(16, 0, 16, 8),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: Text('Show schedule times in', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-            ),
-          ),
+          const SheetTitle('Show schedule times in'),
           ListTile(
             leading: const Icon(Icons.phone_android),
             title: const Text('My time'),
@@ -383,7 +380,7 @@ class _ZoneSheetState extends State<_ZoneSheet> {
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
             child: TextField(
-              decoration: const InputDecoration(hintText: 'Find a city or zone', prefixIcon: Icon(Icons.search), isDense: true),
+              decoration: const InputDecoration(hintText: 'Find a city or zone', prefixIcon: Icon(Icons.search, size: 20)),
               onChanged: (v) => setState(() => _q = v),
             ),
           ),
@@ -394,7 +391,7 @@ class _ZoneSheetState extends State<_ZoneSheet> {
                 dense: true,
                 title: Text(_city(zones[i].key)),
                 subtitle: Text(zones[i].key),
-                trailing: Text(_utc(zones[i].value), style: const TextStyle(color: Colors.white54)),
+                trailing: Text(_utc(zones[i].value), style: meta.copyWith(fontFeatures: tabular)),
                 onTap: () => Navigator.pop(context, zones[i].key),
               ),
             ),

@@ -15,11 +15,14 @@ double bottomBarHeight(BuildContext context) {
 /// Card width in the sideways rows; bigger cards on bigger windows.
 double cardWidthFor(Size screen) => screen.width < 600 ? 220 : (screen.width < 1200 ? 240 : 280);
 
+/// Space between cards.
+double cardGap(Size screen) => screen.width < 600 ? 12 : 16;
+
 /// Height of the text under a card's 16:9 tile, following the system text size.
 double cardTextHeight(BuildContext context) {
   final scale = MediaQuery.textScalerOf(context);
   double line(double fontSize) => scale.scale(fontSize) * 1.5; // ≈ Roboto line height, rounded up
-  return 8 + line(14) + 2 + line(12) + 2; // gap, name, gap, subtitle, slack
+  return 8 + line(14) + 2 + line(13) + 2; // gap, name, gap, subtitle, slack
 }
 
 double cardHeightFor(BuildContext context, double width) => width * 9 / 16 + cardTextHeight(context);

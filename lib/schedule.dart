@@ -1,10 +1,8 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:http/http.dart' as http;
-
 import 'catalog.dart' show cleanText;
-import 'data.dart' show cacheRoot;
+import 'data.dart' show cacheRoot, httpClient;
 import 'settings.dart';
 
 /// Published daily by .github/workflows/schedules.yml (iptv-org's grabber).
@@ -15,6 +13,9 @@ class Programme {
   final DateTime start, stop; // UTC
   final String title;
   const Programme(this.start, this.stop, this.title);
+
+  /// 0 at the start, 1 at the end.
+  double progressAt(DateTime t) => (t.difference(start).inSeconds / stop.difference(start).inSeconds).clamp(0.0, 1.0);
 }
 
 /// One channel's schedule file → programmes, sorted. Malformed entries are skipped.
@@ -53,8 +54,6 @@ DateTime wallClock(DateTime utc, int? offsetMinutes) => offsetMinutes == null ? 
 String get scheduleZone => prefs.getString('scheduleZone') ?? 'local';
 set scheduleZone(String v) => prefs.setString('scheduleZone', v);
 
-/// Fetches a channel's schedule only when it's watched; keeps it on the device until
-/// its last programme ends. Channels without one are not asked again for 12 hours.
 /// A channel's schedule in one language, plus the languages it is available in.
 class ScheduleData {
   final List<Programme> programmes;
@@ -87,11 +86,12 @@ set scheduleLang(String? v) => v == null ? prefs.remove('scheduleLang') : prefs.
 /// when this channel offers it and it isn't already the default.
 String? extraLanguage(ScheduleData def, String? preferred) => preferred != null && preferred != def.lang && def.langs.contains(preferred) ? preferred : null;
 
-/// Fetches a channel's schedule only when it's watched; keeps it on the device until
-/// its last programme ends. Channels without one are not asked again for 12 hours.
+/// Fetches a channel's schedule only when it's watched or shown on Home; keeps it on the
+/// device until its last programme ends. Channels without one are not asked again for 12 hours.
 class ScheduleStore {
   final _memory = <String, ScheduleData>{};
   final _none = <String, DateTime>{};
+  final _loading = <String, Future<ScheduleData>>{}; // a channel can be on screen twice (Recently watched and My List)
   static const _retryMissing = Duration(hours: 12), _maxBytes = 256 << 10;
 
   Future<Directory> _dir() async => Directory('${(await cacheRoot()).path}/schedules')..createSync(recursive: true);
@@ -108,7 +108,11 @@ class ScheduleStore {
     return alt.programmes.isEmpty ? def : alt;
   }
 
-  Future<ScheduleData> _fetch(String name) async {
+  Future<ScheduleData> _fetch(String name) => _loading[name] ??= _fetchNow(name).whenComplete(() {
+    _loading.remove(name);
+  });
+
+  Future<ScheduleData> _fetchNow(String name) async {
     final mem = _memory[name];
     if (mem != null && _fresh(mem)) return mem;
     final none = _none[name];
@@ -122,7 +126,7 @@ class ScheduleStore {
       } catch (_) {}
     }
     try {
-      final res = await http.get(Uri.parse('$scheduleBase/$name')).timeout(const Duration(seconds: 10));
+      final res = await httpClient.get(Uri.parse('$scheduleBase/$name')).timeout(const Duration(seconds: 10));
       if (res.statusCode == 200 && res.bodyBytes.length <= _maxBytes) {
         final d = parseScheduleFile(res.body);
         if (_fresh(d)) {
@@ -137,16 +141,12 @@ class ScheduleStore {
     return ScheduleData.empty;
   }
 
-  /// Deletes schedules that have run out (called at start-up).
+  /// Deletes schedules that have run out (called at start-up). They cover two days, so the
+  /// file's age says it without reading them all.
   Future<void> cleanUp() async {
-    final now = DateTime.now().toUtc();
-    for (final f in (await _dir()).listSync().whereType<File>()) {
-      try {
-        final ps = parseSchedule(f.readAsStringSync());
-        if (ps.isEmpty || !ps.last.stop.isAfter(now)) f.deleteSync();
-      } catch (_) {
-        f.deleteSync();
-      }
+    final cutoff = DateTime.now().subtract(const Duration(days: 3));
+    await for (final f in (await _dir()).list()) {
+      if (f is File && (await f.lastModified()).isBefore(cutoff)) await f.delete();
     }
   }
 }

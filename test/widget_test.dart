@@ -138,11 +138,58 @@ void main() {
     expect([for (final c in filterChannels(cat, query: 'sun')) c.name], ['Sun TV', 'Morning Sun', 'Best News']);
   });
 
+  Catalog of(List<Channel> channels) => Catalog(
+    channels: channels,
+    countryInfo: const {'PH': (name: 'Philippines', flag: ''), 'US': (name: 'United States', flag: '')},
+    categories: const [],
+    languages: const [],
+    regions: const [],
+    timezoneOffsets: const {},
+    replacedBy: const {},
+    builtAt: DateTime(2026),
+  );
+
+  test('search keeps A–Z order however many channels match', () {
+    // List.sort shuffles equal items once a list has more than 32 of them
+    String name(int i) => 'News ${i.toString().padLeft(3, '0')}';
+    final hits = filterChannels(of([for (var i = 0; i < 200; i++) Channel(id: '$i', name: name(i))]), query: 'news');
+    expect([for (final c in hits) c.name], [for (var i = 0; i < 200; i++) name(i)]);
+  });
+
+  test("Discover's rows: own country first, likely-to-play channels first, General last", () {
+    Channel ch(String id, String cc, {bool logo = true, List<String> labels = const [], List<String> cats = const ['General']}) => Channel(
+      id: id,
+      name: id,
+      countryCode: cc,
+      logo: logo ? 'https://l/$id.png' : null,
+      categories: cats,
+      streams: [StreamSource(url: 'https://s/$id', labels: labels)],
+    );
+    final cat = of([
+      ch('blocked', 'US', labels: ['Geo-blocked']),
+      ch('bare', 'US', logo: false),
+      ch('part', 'US', labels: ['Not 24/7']),
+      ch('fine', 'US', cats: ['General', 'News']),
+      ch('home', 'PH', labels: ['Geo-blocked']), // blocked elsewhere, not for this viewer
+    ]);
+    final rows = browseRows(cat, 'PH');
+    expect([for (final r in rows) r.title], ['Philippines', 'News', 'General']);
+    expect([for (final c in rows.last.channels) c.id], ['home', 'fine', 'part', 'blocked', 'bare']);
+    expect(browseRows(cat, null).first.title, 'News');
+  });
+
+  test("home country: most of the viewer's channels, else the device's region", () {
+    final cat = of([for (final (i, cc) in ['PH', 'PH', 'US'].indexed) Channel(id: '$i', name: '$i', countryCode: cc)]);
+    expect(homeCountry(cat, ['0', '1', '2'], 'US'), 'PH');
+    expect(homeCountry(cat, ['0', '2'], 'US'), 'US', reason: 'a tie says nothing');
+    expect(homeCountry(cat, const [], 'FR'), isNull, reason: 'no channels from there');
+  });
+
   test('compact catalog round-trips', () {
     final c = build();
     final back = Catalog.fromJsonString(c.toJsonString());
     expect(back.channels.map((ch) => ch.toJson()), c.channels.map((ch) => ch.toJson()));
-    expect(back.channels.first.flag, '🇵🇭');
+    expect(back.channels.first.countryName, 'Philippines');
     expect(back.countries, c.countries);
     expect(back.regions.single.countries, ['PH']);
     expect(back.timezoneOffsets, c.timezoneOffsets);

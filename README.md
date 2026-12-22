@@ -30,9 +30,12 @@ Each release includes a `SHA256SUMS` file for checking the downloads.
 
 ## Features
 
-- **Browse and search in one place**: category rows, a search bar that matches
-  names, networks, countries, broadcast areas and languages, and filters for
+- **Browse and search in one place**: your own country first, then rows by
+  category that start with the channels most likely to play; a search field that
+  matches names, networks, countries, broadcast areas and languages; filters for
   country/region, language and category.
+- **What's on now**: Home shows the current programme and how far it has got for
+  the channels you saved or watched, when a schedule exists.
 - **My List**: save channels you like; they stay on your device.
 - **Recently watched**: the last channels you opened are one tap away on Home.
 - **Channel up/down**: step through the list you picked a channel from with the
@@ -43,7 +46,7 @@ Each release includes a `SHA256SUMS` file for checking the downloads.
   picker, fullscreen, keyboard shortcuts on desktop (Space/K, M, F, I, arrows).
 - **Pause and rewind live TV**: pause, drag the bar back or press Left/J to
   re-watch the last few minutes; the player shows how far behind you are and
-  stays there until you seek forward or tap GO LIVE (Right/L, End).
+  stays there until you seek forward or tap Go live (Right/L, End).
 - **Background play** (off by default): picture-in-picture and a playback
   notification on Android.
 - **Light on battery and data**: the channel list is saved on the device and
@@ -63,8 +66,10 @@ and your country. Channels removed from iptv-org after a copyright complaint
 ## Privacy
 
 No accounts, no analytics, no tracking. Your list and settings are stored only
-on your device. The app talks to iptv-org's public API (channel list) and to
-the stream servers of the channels you open.
+on your device. The app talks to iptv-org's public API (channel list), to this
+project's GitHub Pages (schedules of the channels you watch or have on Home), to
+the sites hosting the channel logos, and to the stream servers of the channels
+you open. Once a day it asks GitHub whether there is a newer release.
 
 ## Build from source
 

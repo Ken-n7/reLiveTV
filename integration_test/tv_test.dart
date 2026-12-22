@@ -31,6 +31,7 @@ Future<void> waitFor(WidgetTester t, Finder f, {int seconds = 90}) async {
 
 Future<void> shot(WidgetTester t, String name) async {
   const dir = String.fromEnvironment('SHOT_DIR');
+  keepActive(t);
   await wait(t, 1200);
   if (dir.isEmpty) return;
   final view = t.binding.renderViews.first;
@@ -38,7 +39,18 @@ Future<void> shot(WidgetTester t, String name) async {
   File('$dir/$name.png').writeAsBytesSync((await image.toByteData(format: ui.ImageByteFormat.png))!.buffer.asUint8List());
 }
 
+/// On desktop (not on Android) Flutter takes keyboard focus away while the window is inactive,
+/// and a test window can lose activation at any time.
+void keepActive(WidgetTester t) {
+  final state = t.binding.lifecycleState;
+  if (state == null || state == AppLifecycleState.resumed) return;
+  // ignore: avoid_print
+  print('test window was ${state.name}: making it active again');
+  t.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+}
+
 Future<void> key(WidgetTester t, LogicalKeyboardKey k) async {
+  keepActive(t);
   await t.sendKeyEvent(k, platform: 'android'); // a TV remote sends Android key events
   await wait(t, 400);
 }
@@ -54,16 +66,17 @@ void main() {
     t.view.physicalSize = const Size(1280, 720); // a TV's 720p logical screen
     addTearDown(t.view.reset);
     app.main();
-    await waitFor(t, find.byType(app.ChannelCard).hitTestable().evaluate().isEmpty ? find.byIcon(Icons.explore_outlined) : find.byType(app.ChannelCard));
+    await waitFor(t, find.text('Discover'));
     await shot(t, 'tv-home');
 
     // Discover tab (Home may hold saved channels, which would confuse the card checks)
-    await t.tap(find.byIcon(Icons.explore_outlined));
-    await waitFor(t, find.text('Discover'));
+    await t.tap(find.text('Discover'));
     await wait(t, 800);
 
-    // nothing focused: an arrow key lands somewhere, more arrows reach the cards
-    FocusManager.instance.primaryFocus?.unfocus();
+    // nothing focused, as after a cold start: an arrow key lands somewhere, more arrows reach
+    // the cards. (Unfocusing the scope itself would leave the keyboard with nowhere to go.)
+    final focused = FocusManager.instance.primaryFocus;
+    if (focused is! FocusScopeNode) focused?.unfocus();
     await key(t, LogicalKeyboardKey.arrowDown);
     expect(FocusManager.instance.primaryFocus, isNot(FocusManager.instance.rootScope), reason: 'an arrow key lands focus somewhere');
     for (var i = 0; i < 20 && focusedCard() == null; i++) {
@@ -113,6 +126,11 @@ void main() {
       await key(t, LogicalKeyboardKey.select);
       await wait(t, 600);
       expect(playback.player.state.playing, isFalse, reason: 'Select pauses');
+      final banner = find.descendant(of: find.byType(ChannelBanner), matching: find.byType(DvrBar));
+      expect(banner, findsOneWidget, reason: 'any key shows the channel banner');
+      await shot(t, 'tv-banner');
+      await wait(t, 4500);
+      expect(banner, findsNothing, reason: 'and it goes away again');
       await key(t, LogicalKeyboardKey.select);
       await wait(t, 600);
       expect(playback.player.state.playing, isTrue, reason: 'Select plays again');

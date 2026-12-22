@@ -1,12 +1,24 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
+import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
+import 'package:http/io_client.dart';
 
 import 'catalog.dart';
 import 'platform.dart';
+import 'theme.dart';
+
+/// For the many small files (logos, schedules): connections are reused, and a fast scroll
+/// through Discover can't open dozens to one host at once.
+final httpClient = IOClient(
+  HttpClient()
+    ..maxConnectionsPerHost = 8
+    ..connectionTimeout = const Duration(seconds: 10),
+);
 
 /// The channel catalog on this device. Starts instantly from the saved compact copy;
 /// re-downloads iptv-org's files at most once a day (they publish once a day).
@@ -68,22 +80,29 @@ class CatalogStore {
     final raw = Directory('${_dir.path}/raw');
     try {
       raw.createSync(recursive: true);
-      final etag = _readMeta()['etag'] as String?;
-      String? newEtag;
-      for (final f in ['streams', ...apiFiles.where((f) => f != 'streams')]) {
+      Future<http.StreamedResponse> request(String f, {String? unlessTag}) async {
         final req = http.Request('GET', Uri.parse('$apiBase/$f.json'));
-        if (f == 'streams' && etag != null && catalog.value != null) req.headers['If-None-Match'] = etag;
+        if (unlessTag != null) req.headers['If-None-Match'] = unlessTag;
         final res = await client.send(req).timeout(const Duration(seconds: 30));
-        if (res.statusCode == 304) {
-          _writeMeta(etag); // iptv-org hasn't published anything new; check again tomorrow
-          return;
-        }
-        if (res.statusCode != 200) throw HttpException('$f.json: HTTP ${res.statusCode}');
-        if (f == 'streams') newEtag = res.headers['etag'];
-        await _download(res, File('${raw.path}/$f.json'));
+        if (res.statusCode != 200 && res.statusCode != 304) throw HttpException('$f.json: HTTP ${res.statusCode}');
+        return res;
       }
+
+      final etag = _readMeta()['etag'] as String?;
+      final streams = await request('streams', unlessTag: catalog.value == null ? null : etag);
+      if (streams.statusCode == 304) {
+        _writeMeta(etag); // iptv-org hasn't published anything new; check again tomorrow
+        return;
+      }
+      File file(String f) => File('${raw.path}/$f.json');
+      // all at once: the first launch waits for the slowest file, not for the sum of them
+      await Future.wait([
+        _download(streams, file('streams')),
+        for (final f in apiFiles)
+          if (f != 'streams') request(f).then((res) => _download(res, file(f))),
+      ]);
       catalog.value = await compute(_buildAndSave, _dir.path);
-      _writeMeta(newEtag);
+      _writeMeta(streams.headers['etag']);
     } catch (e) {
       debugPrint('catalog refresh failed: $e');
       if (catalog.value == null) error.value = e; // otherwise keep showing the saved copy
@@ -141,58 +160,151 @@ String logoFileName(String url) {
   return h.toRadixString(16).replaceFirst('-', 'n');
 }
 
+/// A logo on disk and the colour of the tile to put it on.
+typedef LogoFile = ({File file, ui.Color plate});
+
 /// Channel logos on disk, so they are downloaded once instead of on every launch.
 /// A logo is fetched again after [_keep]; "Clear cache" removes them all.
+/// The tile colour is worked out once, at download, and kept in the file name.
 class LogoCache {
   static const _keep = Duration(days: 30), _maxBytes = 2 << 20;
-  final _files = <String, File>{}; // on disk, known this session
-  final _pending = <String, Future<File?>>{};
-  Directory? _dir;
+  static final _fileName = RegExp(r'^(n?[0-9a-f]+)-([0-9a-f]{8})$');
+  final _ready = <String, LogoFile>{}; // by logoFileName
+  final _pending = <String, Future<LogoFile?>>{};
+  Future<Directory>? _opened;
 
-  /// The logo's file if this session already knows it's on disk (no waiting, no flicker).
-  File? known(String url) => _files[url];
+  /// The logo if it's already on this device (no waiting, no flicker).
+  LogoFile? known(String url) => _ready[logoFileName(url)];
 
-  /// The logo's file, downloading it first if needed; null if it can't be had.
-  /// A failure is not retried until the next launch.
-  Future<File?> get(String url) => _pending[url] ??= _get(url);
+  /// The logo, downloading it first if needed; null if it can't be had. A missing or broken
+  /// logo isn't asked for again until the next launch; after a network failure or a busy server it is.
+  Future<LogoFile?> get(String url) => _pending[url] ??= _get(url);
 
-  Future<File?> _get(String url) async {
+  Future<LogoFile?> _get(String url) async {
     try {
-      final dir = _dir ??= Directory('${(await cacheRoot()).path}/logos')..createSync(recursive: true);
-      final file = File('${dir.path}/${logoFileName(url)}');
-      if (!file.existsSync()) {
-        final res = await http.get(Uri.parse(url)).timeout(const Duration(seconds: 20));
-        if (res.statusCode != 200 || res.bodyBytes.isEmpty || res.bodyBytes.length > _maxBytes) return null;
-        // write whole, then rename: a half-written file is never taken for a logo
-        File('${file.path}.tmp')
-          ..writeAsBytesSync(res.bodyBytes)
-          ..renameSync(file.path);
+      final dir = await open();
+      final name = logoFileName(url);
+      if (_ready[name] case final hit?) return hit;
+      final res = await httpClient.get(Uri.parse(url)).timeout(const Duration(seconds: 20));
+      final bytes = res.bodyBytes;
+      if (res.statusCode == 429 || res.statusCode >= 500) throw const HttpException('busy'); // Wikimedia limits bursts
+      if (res.statusCode != 200 || bytes.isEmpty || bytes.length > _maxBytes) return null;
+      final ui.Color plate;
+      try {
+        plate = await _plateOf(bytes);
+      } catch (_) {
+        return null; // not an image Flutter can draw
       }
-      return _files[url] = file;
+      // write whole, then rename: a half-written file is never taken for a logo
+      final file = File('${dir.path}/$name-${plate.toARGB32().toRadixString(16).padLeft(8, '0')}');
+      await File('${file.path}.tmp').writeAsBytes(bytes);
+      await File('${file.path}.tmp').rename(file.path);
+      return _ready[name] = (file: file, plate: plate);
     } catch (_) {
+      _pending.remove(url); // offline or slow: worth another try when the card is next shown
       return null;
     }
   }
 
-  /// Deletes logos older than [_keep] (called at start-up), or all of them.
-  Future<void> cleanUp({bool all = false}) async {
-    final dir = Directory('${(await cacheRoot()).path}/logos');
-    if (!dir.existsSync()) return;
-    if (all) {
-      _files.clear();
-      _pending.clear();
-      return dir.deleteSync(recursive: true);
+  /// Lists what's on disk, once (called at start-up), then drops logos older than [_keep].
+  Future<Directory> open() => _opened ??= () async {
+    final dir = Directory('${(await cacheRoot()).path}/logos')..createSync(recursive: true);
+    final files = await dir.list().where((f) => f is File).cast<File>().toList();
+    for (final f in files) {
+      if (_fileName.firstMatch(f.uri.pathSegments.last) case final m?) _ready[m[1]!] = (file: f, plate: ui.Color(int.parse(m[2]!, radix: 16)));
     }
+    unawaited(_dropOld(files));
+    return dir;
+  }();
+
+  Future<void> _dropOld(List<File> files) async {
     final cutoff = DateTime.now().subtract(_keep);
-    await for (final f in dir.list()) {
-      if (f is File && (await f.lastModified()).isBefore(cutoff)) await f.delete();
+    for (final f in files) {
+      try {
+        final m = _fileName.firstMatch(f.uri.pathSegments.last); // null: leftovers, or from before tile colours
+        if (m != null && (await f.lastModified()).isAfter(cutoff)) continue;
+        _ready.remove(m?[1]);
+        await f.delete();
+      } catch (_) {} // already gone
     }
   }
+
+  Future<void> clear() async {
+    final dir = await open();
+    _ready.clear();
+    _pending.clear();
+    _opened = null;
+    await dir.delete(recursive: true);
+  }
+}
+
+Future<ui.Color> _plateOf(Uint8List bytes) async {
+  final codec = await ui.instantiateImageCodec(bytes, targetWidth: 48); // enough to judge colours
+  final image = (await codec.getNextFrame()).image;
+  final rgba = (await image.toByteData(format: ui.ImageByteFormat.rawStraightRgba))!.buffer.asUint8List();
+  final (w, h) = (image.width, image.height);
+  image.dispose();
+  codec.dispose();
+  return plateFor(rgba, w, h);
+}
+
+/// The tile colour for a logo's pixels. A logo with its own solid background gives the tile
+/// that colour, so it fills the tile edge to edge. Artwork on a transparent background gets
+/// the dark or the light tile, whichever it reads better on (many logos are drawn for white pages).
+ui.Color plateFor(Uint8List rgba, int w, int h) {
+  int at(int x, int y) => (y * w + x) * 4;
+  double linear(int v) => pow(v / 255, 2.2).toDouble();
+  // how much of a shape is lost at this contrast: nothing from 2.2:1 up, everything at 1:1
+  double lost(double a, double b) => max(0, log(2.2 * (min(a, b) + 0.05) / (max(a, b) + 0.05)));
+  final dark = raised.computeLuminance(), light = lightPlate.computeLuminance();
+
+  final drawn = <int>[];
+  var left = w, top = h, right = -1, bottom = -1; // without transparent margins
+  var lostOnDark = 0.0, lostOnLight = 0.0;
+  for (var y = 0; y < h; y++) {
+    for (var x = 0; x < w; x++) {
+      final i = at(x, y);
+      if (rgba[i + 3] < 128) continue;
+      drawn.add(i);
+      (left, right, top, bottom) = (min(left, x), max(right, x), min(top, y), max(bottom, y));
+      final l = 0.2126 * linear(rgba[i]) + 0.7152 * linear(rgba[i + 1]) + 0.0722 * linear(rgba[i + 2]);
+      lostOnDark += lost(l, dark);
+      lostOnLight += lost(l, light);
+    }
+  }
+  if (drawn.isEmpty) return raised;
+
+  // its own background: filled, one colour along the edge (rounded corners are fine), and
+  // something in it that stands out from that colour (not a frame or silhouette in one colour)
+  final edge = [
+    for (var x = left; x <= right; x++) ...[at(x, top), at(x, bottom)],
+    for (var y = top; y <= bottom; y++) ...[at(left, y), at(right, y)],
+  ].where((i) => rgba[i + 3] > 200).toList();
+  final filled = drawn.length > (right - left + 1) * (bottom - top + 1) * 0.85;
+  if (filled && edge.isNotEmpty) {
+    int mean(int c) => edge.fold(0, (sum, i) => sum + rgba[i + c]) ~/ edge.length;
+    final (r, g, b) = (mean(0), mean(1), mean(2));
+    int off(int i) => (rgba[i] - r).abs() + (rgba[i + 1] - g).abs() + (rgba[i + 2] - b).abs();
+    final uneven = edge.fold(0, (sum, i) => sum + off(i)) / edge.length;
+    final standsOut = drawn.where((i) => off(i) > 90).length;
+    if (uneven < 36 && standsOut > drawn.length * 0.02) return ui.Color.fromARGB(255, r, g, b);
+  }
+  return lostOnDark > lostOnLight ? lightPlate : raised;
 }
 
 final logos = LogoCache();
 
-Catalog _load(String path) => Catalog.fromJsonString(File(path).readAsStringSync());
+/// Builds every channel's search text here, off the UI thread: lazily, the first letter typed
+/// in the search box would pay for all of them.
+Catalog _searchable(Catalog cat) {
+  for (final c in cat.channels) {
+    c.searchText;
+  }
+  cat.byKey;
+  return cat;
+}
+
+Catalog _load(String path) => _searchable(Catalog.fromJsonString(File(path).readAsStringSync()));
 
 /// Runs in a background isolate: joins the raw files, saves the compact catalog
 /// atomically (write temp, then rename) and returns it.
@@ -201,5 +313,5 @@ Catalog _buildAndSave(String dir) {
   File('$dir/catalog.json.tmp')
     ..writeAsStringSync(cat.toJsonString())
     ..renameSync('$dir/catalog.json');
-  return cat;
+  return _searchable(cat);
 }

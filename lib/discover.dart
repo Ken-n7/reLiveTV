@@ -3,11 +3,13 @@ import 'package:flutter/services.dart';
 
 import 'catalog.dart';
 import 'layout.dart';
-import 'main.dart' show CardGrid, ChannelCard, SettingsButton, Wordmark;
+import 'main.dart' show CardGrid, ChannelCard, Message, SettingsButton, SheetTitle, saved;
 import 'motion.dart';
+import 'settings.dart' show recent;
+import 'theme.dart';
 
-/// Browse and search in one place: a search bar and filter chips on top;
-/// category rows when nothing is typed or picked, a results grid otherwise.
+/// Browse and search in one place: a search field and filter chips on top;
+/// rows by country and category when nothing is typed or picked, a results grid otherwise.
 class DiscoverScreen extends StatefulWidget {
   final Catalog cat;
   final bool active; // this tab is on screen (keyboard shortcuts, Back behaviour)
@@ -17,7 +19,7 @@ class DiscoverScreen extends StatefulWidget {
 }
 
 class _DiscoverScreenState extends State<DiscoverScreen> {
-  late List<(String, List<Channel>)> _rows = _buildRows(widget.cat);
+  late List<BrowseRow> _rows = _buildRows();
   final _search = TextEditingController();
   final _searchFocus = FocusNode();
   String? _country, _region, _language, _category;
@@ -35,7 +37,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
   void didUpdateWidget(DiscoverScreen old) {
     super.didUpdateWidget(old);
     if (old.cat != widget.cat) {
-      _rows = _buildRows(widget.cat); // the daily refresh brought a new catalog
+      _rows = _buildRows(); // the daily refresh brought a new catalog
       _refilter();
     }
   }
@@ -48,16 +50,9 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
     super.dispose();
   }
 
-  static List<(String, List<Channel>)> _buildRows(Catalog cat) {
-    final byCategory = <String, List<Channel>>{};
-    for (final c in cat.channels) {
-      for (final k in c.categories) {
-        (byCategory[k] ??= []).add(c);
-      }
-    }
-    // logos first so rows look full, biggest categories first
-    int logoFirst(Channel a, Channel b) => (a.logo == null ? 1 : 0) - (b.logo == null ? 1 : 0);
-    return [for (final e in byCategory.entries.toList()..sort((a, b) => b.value.length - a.value.length)) (e.key, e.value..sort(logoFirst))];
+  List<BrowseRow> _buildRows() {
+    final region = WidgetsBinding.instance.platformDispatcher.locale.countryCode;
+    return browseRows(widget.cat, homeCountry(widget.cat, [...saved.value, ...recent.value], region));
   }
 
   void _refilter() => _results = _filtering
@@ -103,56 +98,75 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
         if (!didPop) _clearAll();
       },
       child: Scaffold(
-        appBar: AppBar(title: const Wordmark(), actions: const [SettingsButton()]),
-        body: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            _searchBar(),
-            _chips(),
-            Expanded(
-              child: AnimatedSwitcher(duration: motion(context, Durations.short4), child: _filtering ? _resultsView() : _rowsView()),
-            ),
-          ],
+        body: SafeArea(
+          bottom: false,
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [_header(), Expanded(child: _body())]),
         ),
       ),
     );
   }
 
-  Widget _searchBar() => Padding(
-    padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-    // one-line field: up/down leave it instead of moving the cursor, so a TV remote
-    // (or keyboard) can't get stuck in search; left/right still move the cursor
-    child: Shortcuts(
-      shortcuts: const {
-        SingleActivator(LogicalKeyboardKey.arrowDown): DirectionalFocusIntent(TraversalDirection.down, ignoreTextFields: false),
-        SingleActivator(LogicalKeyboardKey.arrowUp): DirectionalFocusIntent(TraversalDirection.up, ignoreTextFields: false),
-      },
-      child: TextField(
-        controller: _search,
-        focusNode: _searchFocus,
-        textInputAction: TextInputAction.search,
-        onChanged: (_) => _update(() {}),
-        decoration: InputDecoration(
-          hintText: 'Search channels, networks, countries, languages',
-          prefixIcon: const Icon(Icons.search),
-          suffixIcon: _search.text.isEmpty ? null : IconButton(tooltip: 'Clear search', icon: const Icon(Icons.close), onPressed: () => _update(_search.clear)),
-          filled: true,
-          fillColor: const Color(0xFF232323),
-          isDense: true,
-          border: OutlineInputBorder(borderRadius: BorderRadius.circular(24), borderSide: BorderSide.none),
+  Widget _body() => AnimatedSwitcher(duration: motion(context, Durations.short4), child: _filtering ? _resultsView() : _rowsView());
+
+  /// Search and filters: on one line when there is room, else the filters below.
+  /// (On wide windows Settings is in the side rail.)
+  Widget _header() {
+    final size = MediaQuery.sizeOf(context);
+    if (size.width >= 1000) {
+      return Padding(
+        padding: EdgeInsets.fromLTRB(pageEdge(size), 16, 0, 4),
+        child: Row(
+          children: [
+            ConstrainedBox(constraints: const BoxConstraints(maxWidth: 400), child: _searchField()),
+            Expanded(child: _chips(edge: 12)),
+          ],
         ),
+      );
+    }
+    return Column(
+      children: [
+        Padding(
+          padding: EdgeInsets.fromLTRB(pageEdge(size), 8, useRail(size) ? pageEdge(size) : 4, 4),
+          child: Row(
+            children: [
+              Expanded(child: _searchField()),
+              if (!useRail(size)) const SettingsButton(),
+            ],
+          ),
+        ),
+        _chips(edge: pageEdge(size)),
+      ],
+    );
+  }
+
+  // one-line field: up/down leave it instead of moving the cursor, so a TV remote
+  // (or keyboard) can't get stuck in search; left/right still move the cursor
+  Widget _searchField() => Shortcuts(
+    shortcuts: const {
+      SingleActivator(LogicalKeyboardKey.arrowDown): DirectionalFocusIntent(TraversalDirection.down, ignoreTextFields: false),
+      SingleActivator(LogicalKeyboardKey.arrowUp): DirectionalFocusIntent(TraversalDirection.up, ignoreTextFields: false),
+    },
+    child: TextField(
+      controller: _search,
+      focusNode: _searchFocus,
+      textInputAction: TextInputAction.search,
+      onChanged: (_) => _update(() {}),
+      decoration: InputDecoration(
+        hintText: 'Search channels',
+        prefixIcon: const Icon(Icons.search, size: 20),
+        suffixIcon: _search.text.isEmpty ? null : IconButton(tooltip: 'Clear search', icon: const Icon(Icons.close, size: 18), onPressed: () => _update(_search.clear)),
       ),
     ),
   );
 
-  Widget _chips() {
+  Widget _chips({required double edge}) {
     final cat = widget.cat;
     final where = _region != null ? cat.regions.where((r) => r.code == _region).firstOrNull?.name : (_country != null ? cat.countries[_country] : null);
     return SizedBox(
-      height: 44,
+      height: 48,
       child: ListView(
         scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 16),
+        padding: EdgeInsets.symmetric(horizontal: edge),
         children: [
           _FilterChip(
             label: where ?? 'Country',
@@ -190,8 +204,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
             },
           ),
           if (_filtering)
-            Padding(
-              padding: const EdgeInsets.only(left: 4),
+            Center(
               child: TextButton(onPressed: _clearAll, child: const Text('Clear all')),
             ),
         ],
@@ -199,59 +212,41 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
     );
   }
 
-  Widget _rowsView() => ListView(
+  Widget _rowsView() => ListView.builder(
     key: const ValueKey('rows'),
     padding: const EdgeInsets.only(bottom: 24),
-    children: [
-      for (final (i, (title, channels)) in _rows.indexed)
-        i < 5
-            ? FadeSlideIn(
-                delay: Duration(milliseconds: 50 * i),
-                child: ChannelRow(title, channels, onSeeAll: () => _update(() => _category = title)),
-              )
-            : ChannelRow(title, channels, onSeeAll: () => _update(() => _category = title)),
-    ],
+    itemCount: _rows.length,
+    itemBuilder: (_, i) {
+      final (:title, :country, :channels) = _rows[i];
+      final row = ChannelRow(title, channels, onSeeAll: () => _update(() => country == null ? _category = title : _country = country));
+      return i < 4 ? FadeSlideIn(delay: Duration(milliseconds: 50 * i), child: row) : row;
+    },
   );
 
   Widget _resultsView() {
+    final cat = widget.cat;
     if (_results.isEmpty) {
       final q = _search.text.trim();
-      return Center(
+      return Message(
         key: const ValueKey('empty'),
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(32),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Icon(Icons.search_off, size: 56, color: Colors.white38),
-              const SizedBox(height: 12),
-              Text(
-                q.isEmpty ? 'No channels match these filters' : 'No channels match “$q”',
-                textAlign: TextAlign.center,
-                style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-              ),
-              const SizedBox(height: 16),
-              // one tap removes each thing that narrowed the results
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                alignment: WrapAlignment.center,
-                children: [
-                  if (q.isNotEmpty) InputChip(label: Text('“$q”'), onDeleted: () => _update(_search.clear)),
-                  if (_country != null) InputChip(label: Text(widget.cat.countries[_country] ?? _country!), onDeleted: () => _update(() => _country = null)),
-                  if (_region != null)
-                    InputChip(
-                      label: Text(widget.cat.regions.where((r) => r.code == _region).firstOrNull?.name ?? _region!),
-                      onDeleted: () => _update(() => _region = null),
-                    ),
-                  if (_language != null) InputChip(label: Text(_language!), onDeleted: () => _update(() => _language = null)),
-                  if (_category != null) InputChip(label: Text(_category!), onDeleted: () => _update(() => _category = null)),
-                ],
-              ),
-              const SizedBox(height: 12),
-              TextButton(onPressed: _clearAll, child: const Text('Clear all')),
-            ],
-          ),
+        title: q.isEmpty ? 'No channels match these filters' : 'No channels match “$q”',
+        // one tap removes each thing that narrowed the results
+        action: Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          alignment: WrapAlignment.center,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            for (final (label, clear) in <(String, VoidCallback)>[
+              if (q.isNotEmpty) ('“$q”', _search.clear),
+              if (_country != null) (cat.countries[_country] ?? _country!, () => _country = null),
+              if (_region != null) (cat.regions.where((r) => r.code == _region).firstOrNull?.name ?? _region!, () => _region = null),
+              if (_language != null) (_language!, () => _language = null),
+              if (_category != null) (_category!, () => _category = null),
+            ])
+              InputChip(label: Text(label), onDeleted: () => _update(clear)),
+            TextButton(onPressed: _clearAll, child: const Text('Clear all')),
+          ],
         ),
       );
     }
@@ -260,14 +255,17 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
-          child: Text('${_results.length} ${_results.length == 1 ? 'channel' : 'channels'}', style: Theme.of(context).textTheme.labelMedium),
+          padding: EdgeInsets.fromLTRB(pageEdge(MediaQuery.sizeOf(context)), 8, 16, 0),
+          child: Text('${_count(context, _results.length)} ${_results.length == 1 ? 'channel' : 'channels'}', style: meta),
         ),
         Expanded(child: CardGrid(_results)),
       ],
     );
   }
 }
+
+/// 2623 → "2,623", the way the viewer's language writes it.
+String _count(BuildContext context, int n) => MaterialLocalizations.of(context).formatDecimal(n);
 
 /// Values used by the catalog's channels, most common first: (value, count).
 List<(String, int)> _byCount(Catalog cat, List<String> Function(Channel) values) {
@@ -289,9 +287,11 @@ class _FilterChip extends StatelessWidget {
   Widget build(BuildContext context) => Padding(
     padding: const EdgeInsets.only(right: 8),
     child: FilterChip(
-      label: Row(mainAxisSize: MainAxisSize.min, children: [Text(label), const Icon(Icons.arrow_drop_down, size: 18)]),
+      label: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [Text(label), const SizedBox(width: 4), Icon(Icons.expand_more, size: 16, color: selected ? deep : text3)],
+      ),
       selected: selected,
-      showCheckmark: false,
       onSelected: (_) => onTap(),
     ),
   );
@@ -324,12 +324,13 @@ class _PickerSheetState extends State<_PickerSheet> {
     final picked = value == widget.current;
     return ListTile(
       selected: picked,
-      selectedColor: Colors.white,
+      selectedColor: text,
       // the current choice is checked and takes focus first, so a remote starts there
       autofocus: picked && _q.isEmpty,
-      leading: Icon(picked ? Icons.check : null),
-      title: Text(label, style: picked ? const TextStyle(fontWeight: FontWeight.bold) : null),
-      trailing: count == null ? null : Text('$count', style: const TextStyle(color: Colors.white54)),
+      leading: Icon(picked ? Icons.check : null, size: 18),
+      minLeadingWidth: 18,
+      title: Text(label),
+      trailing: count == null ? null : Text(_count(context, count), style: meta.copyWith(fontFeatures: tabular)),
       onTap: () => Navigator.pop(context, value),
     );
   }
@@ -349,7 +350,7 @@ class _PickerSheetState extends State<_PickerSheet> {
         if (header.isNotEmpty && options.any((o) => o.label.toLowerCase().contains(q)))
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-            child: Text(header, style: Theme.of(context).textTheme.labelLarge),
+            child: Text(header, style: meta),
           ),
         for (final o in options)
           if (o.label.toLowerCase().contains(q))
@@ -359,19 +360,15 @@ class _PickerSheetState extends State<_PickerSheet> {
     return SizedBox(
       height: MediaQuery.sizeOf(context).height * 0.75,
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-            child: Row(
-              children: [Text(widget.title, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold))],
-            ),
-          ),
+          SheetTitle(widget.title),
           if (total > 12)
             Padding(
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
               child: TextField(
                 autofocus: !isTouchOnly(context),
-                decoration: InputDecoration(hintText: 'Find ${widget.title.toLowerCase()}', prefixIcon: const Icon(Icons.search), isDense: true),
+                decoration: InputDecoration(hintText: 'Find ${widget.title.toLowerCase()}', prefixIcon: const Icon(Icons.search, size: 20)),
                 onChanged: (v) => setState(() => _q = v),
               ),
             ),
@@ -388,7 +385,8 @@ class ChannelRow extends StatefulWidget {
   final String title;
   final List<Channel> channels;
   final VoidCallback? onSeeAll;
-  const ChannelRow(this.title, this.channels, {super.key, this.onSeeAll});
+  final bool showNow;
+  const ChannelRow(this.title, this.channels, {super.key, this.onSeeAll, this.showNow = false});
   @override
   State<ChannelRow> createState() => _ChannelRowState();
 }
@@ -425,7 +423,7 @@ class _ChannelRowState extends State<ChannelRow> {
           // the arrows are for the mouse; keyboard and remotes move card by card
           child: ExcludeFocus(
             child: IconButton.filled(
-              style: IconButton.styleFrom(backgroundColor: Colors.black87, foregroundColor: Colors.white, fixedSize: const Size(44, 44)),
+              style: IconButton.styleFrom(backgroundColor: deep, foregroundColor: text, fixedSize: const Size(40, 40)),
               tooltip: dir < 0 ? 'Scroll left' : 'Scroll right',
               icon: Icon(dir < 0 ? Icons.chevron_left : Icons.chevron_right),
               onPressed: () => _page(dir),
@@ -439,41 +437,48 @@ class _ChannelRowState extends State<ChannelRow> {
   @override
   Widget build(BuildContext context) {
     final ChannelRow(:title, :channels, :onSeeAll) = widget;
-    final cardWidth = cardWidthFor(MediaQuery.sizeOf(context));
+    final size = MediaQuery.sizeOf(context);
+    final edge = pageEdge(size);
+    final cardWidth = cardWidthFor(size);
     final tileHeight = cardWidth * 9 / 16;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 16, 8, 0),
-          child: Row(
-            children: [
-              Expanded(
-                child: Text(title, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-              ),
-              if (onSeeAll != null) TextButton(onPressed: onSeeAll, child: Text('See all ${channels.length} ›')),
-            ],
+          padding: EdgeInsets.fromLTRB(edge, 16, edge - 12, 0),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 40),
+            child: Row(
+              children: [
+                Expanded(child: Text(title, style: sectionTitle)),
+                if (onSeeAll != null) TextButton(onPressed: onSeeAll, child: Text('See all ${_count(context, channels.length)}')),
+              ],
+            ),
           ),
         ),
         MouseRegion(
           onEnter: (_) => setState(() => _hover = true),
           onExit: (_) => setState(() => _hover = false),
           child: SizedBox(
-            height: cardHeightFor(context, cardWidth) + 20, // + vertical room for the hover lift
+            height: cardHeightFor(context, cardWidth) + 16, // + room for the focus ring
             child: Stack(
               children: [
                 ListView.separated(
                   controller: _scroll,
                   scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                  padding: EdgeInsets.symmetric(horizontal: edge, vertical: 8),
                   itemCount: channels.length,
-                  separatorBuilder: (_, _) => const SizedBox(width: 12),
-                  itemBuilder: (_, i) => SizedBox(width: cardWidth, child: ChannelCard(channels[i], among: channels)),
+                  separatorBuilder: (_, _) => SizedBox(width: cardGap(size)),
+                  itemBuilder: (_, i) => SizedBox(
+                    key: ValueKey(channels[i].key),
+                    width: cardWidth,
+                    child: ChannelCard(channels[i], among: channels, showNow: widget.showNow),
+                  ),
                 ),
                 if (!isTouchOnly(context)) ...[
                   // centred on the logo tiles, not on tile + text
-                  Positioned(left: 4, top: 10 + tileHeight / 2 - 22, child: _arrow(-1)),
-                  Positioned(right: 4, top: 10 + tileHeight / 2 - 22, child: _arrow(1)),
+                  Positioned(left: 4, top: 8 + tileHeight / 2 - 20, child: _arrow(-1)),
+                  Positioned(right: 4, top: 8 + tileHeight / 2 - 20, child: _arrow(1)),
                 ],
               ],
             ),
