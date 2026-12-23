@@ -7,6 +7,7 @@ import 'package:media_kit/media_kit.dart';
 import 'catalog.dart';
 import 'data.dart';
 import 'discover.dart';
+import 'guide.dart';
 import 'layout.dart';
 import 'motion.dart';
 import 'platform.dart';
@@ -216,7 +217,7 @@ class Message extends StatelessWidget {
   );
 }
 
-/// Home (My List) and Discover, with a side rail on wide windows and a bottom bar on phones.
+/// Home (My List), the guide and Discover, with a side rail on wide windows and a bottom bar on phones.
 class AppShell extends StatefulWidget {
   final Catalog cat;
   const AppShell(this.cat, {super.key});
@@ -226,7 +227,8 @@ class AppShell extends StatefulWidget {
 
 class _AppShellState extends State<AppShell> {
   // nothing saved or watched yet: Home would be an empty page, so start where the channels are
-  late int _tab = saved.value.isEmpty && recent.value.isEmpty ? 1 : 0;
+  late int _tab = saved.value.isEmpty && recent.value.isEmpty ? _discover : 0;
+  static const _discover = 2;
   final _contentKey = GlobalKey(); // moves with its search and scroll position when a rotation swaps rail and bottom bar
   late final _visited = {_tab}; // tabs are built on first visit, so their entrance plays then
 
@@ -237,10 +239,14 @@ class _AppShellState extends State<AppShell> {
 
   @override
   Widget build(BuildContext context) {
-    final screens = [MyListScreen(widget.cat, onDiscover: () => _go(1)), DiscoverScreen(widget.cat, active: _tab == 1)];
+    final screens = [
+      MyListScreen(widget.cat, onDiscover: () => _go(_discover)),
+      GuideScreen(widget.cat, active: _tab == 1, onDiscover: () => _go(_discover)),
+      DiscoverScreen(widget.cat, active: _tab == _discover),
+    ];
     final d = motion(context, Durations.medium1);
     final rail = useRail(MediaQuery.sizeOf(context));
-    // a fade between tabs; both stay alive so scroll position is kept
+    // a fade between tabs; they stay alive so scroll position is kept
     final body = Stack(
       children: [
         for (var i = 0; i < screens.length; i++)
@@ -288,6 +294,7 @@ class _AppShellState extends State<AppShell> {
               trailingAtBottom: true,
               destinations: const [
                 NavigationRailDestination(icon: Icon(Icons.home_outlined), selectedIcon: Icon(Icons.home), label: Text('Home')),
+                NavigationRailDestination(icon: Icon(Icons.view_timeline_outlined), selectedIcon: Icon(Icons.view_timeline), label: Text('Guide')),
                 NavigationRailDestination(icon: Icon(Icons.explore_outlined), selectedIcon: Icon(Icons.explore), label: Text('Discover')),
               ],
             ),
@@ -303,6 +310,7 @@ class _AppShellState extends State<AppShell> {
         onDestinationSelected: _go,
         destinations: const [
           NavigationDestination(icon: Icon(Icons.home_outlined), selectedIcon: Icon(Icons.home), label: 'Home'),
+          NavigationDestination(icon: Icon(Icons.view_timeline_outlined), selectedIcon: Icon(Icons.view_timeline), label: 'Guide'),
           NavigationDestination(icon: Icon(Icons.explore_outlined), selectedIcon: Icon(Icons.explore), label: 'Discover'),
         ],
       ),

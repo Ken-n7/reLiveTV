@@ -15,6 +15,7 @@ import 'package:media_kit_video/media_kit_video.dart';
 import 'package:tv_channels/catalog.dart';
 import 'package:tv_channels/discover.dart';
 import 'package:tv_channels/failover.dart';
+import 'package:tv_channels/guide.dart';
 import 'package:tv_channels/main.dart' as app;
 import 'package:tv_channels/player.dart';
 import 'package:tv_channels/schedule.dart';
@@ -136,6 +137,16 @@ void main() {
     expect(find.byType(NavigationRail), findsNothing);
     expect(t.getSize(rowCard.first).width, 220);
     await shot(t, 'compact');
+    // the guide at every width; the channels opened above are in Recently watched
+    await t.tap(find.text('Guide').last);
+    for (final size in const [Size(400, 760), Size(844, 390), Size(1300, 760), Size(400, 760)]) {
+      await resize(t, size);
+      expect(find.widgetWithText(ChoiceChip, 'Recently watched'), findsOneWidget);
+      expect(find.byType(GuideGrid), size.width < 600 ? findsNothing : findsOneWidget, reason: 'a list on phones');
+      await shot(t, 'guide-${size.width.round()}');
+    }
+    await t.tap(find.text('Discover').last);
+    await wait(t, 600);
     await openAndMinimize(t);
     final bar = t.getRect(find.byType(NavigationBar));
     expect(bar.top - t.getRect(miniCard).bottom, closeTo(12, 1), reason: 'mini player clears the bottom bar');
@@ -321,9 +332,9 @@ void main() {
         scheduleZone = 'local'; // a previous run may have left another choice saved
         await resize(t, const Size(1300, 760));
         openChannel(smni);
-        await waitFor(t, find.text('Test show now'), seconds: 20);
+        await waitFor(t, find.descendant(of: find.byType(SchedulePanel), matching: find.text('Test show now')), seconds: 20); // the guide behind has it too
         expect(find.descendant(of: find.byType(SchedulePanel), matching: find.byType(Tally)), findsOneWidget, reason: 'the programme on air has the light');
-        expect(find.text('Test show next'), findsOneWidget);
+        expect(find.descendant(of: find.byType(SchedulePanel), matching: find.text('Test show next')), findsOneWidget);
         expect(find.textContaining('Times: My time'), findsOneWidget);
         final screen = t.view.physicalSize;
         Rect videoRect() => t.getRect(find.descendant(of: find.byType(PlayerPage), matching: find.byType(Video)).first);
@@ -371,7 +382,7 @@ void main() {
         await waitFor(t, find.text('Filipino'));
         await wait(t, 500);
         await t.tap(find.text('Filipino').last);
-        await waitFor(t, find.text('Palabas ngayon'), seconds: 15);
+        await waitFor(t, find.descendant(of: find.byType(SchedulePanel), matching: find.text('Palabas ngayon')), seconds: 15);
         expect(scheduleLang, 'tl');
         await shot(t, 'watch-filipino');
         scheduleLang = null;

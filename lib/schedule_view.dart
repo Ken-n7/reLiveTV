@@ -11,8 +11,9 @@ import 'theme.dart';
 /// when the channel has no schedule.
 class OnNow extends StatefulWidget {
   final Channel c;
+  final StreamSource? stream; // the one playing, else the one [c] would start with
   final Widget Function(BuildContext context, Programme? now) builder;
-  const OnNow(this.c, {super.key, required this.builder});
+  const OnNow(this.c, {super.key, this.stream, required this.builder});
   @override
   State<OnNow> createState() => _OnNowState();
 }
@@ -24,7 +25,7 @@ class _OnNowState extends State<OnNow> {
     if (_programmes.isNotEmpty) setState(() {});
     // the listings ran out (a TV left on for days) or couldn't be had: ask again now and then.
     // The store answers from the device unless there is something newer to fetch.
-    if (_now == null && DateTime.now().difference(_asked) > const Duration(minutes: 10)) _load();
+    if (DateTime.now().difference(_asked) > Duration(minutes: _now == null ? 10 : 60)) _load();
   });
 
   Programme? get _now => nowNext(_programmes, DateTime.now().toUtc()).now;
@@ -39,16 +40,16 @@ class _OnNowState extends State<OnNow> {
   @override
   void didUpdateWidget(OnNow old) {
     super.didUpdateWidget(old);
-    if (old.c.id == widget.c.id) return;
+    if (old.c.id == widget.c.id && old.stream?.url == widget.stream?.url) return;
     _programmes = const [];
     _load();
   }
 
   Future<void> _load() async {
     _asked = DateTime.now();
-    final id = widget.c.id;
-    final data = await schedules.load(id);
-    if (mounted && widget.c.id == id && data.programmes.isNotEmpty) setState(() => _programmes = data.programmes);
+    final id = widget.c.id, url = widget.stream?.url;
+    final data = await schedules.load(widget.c, widget.stream);
+    if (mounted && widget.c.id == id && widget.stream?.url == url && data.programmes.isNotEmpty) setState(() => _programmes = data.programmes);
   }
 
   @override
@@ -70,13 +71,15 @@ class SchedulePanel extends StatefulWidget {
   final Channel c;
   final bool embedded;
   final bool compact; // phone held sideways: no card, smaller type, icon-only time-zone button
-  const SchedulePanel(this.c, {super.key, this.embedded = false, this.compact = false});
+  final StreamSource? stream; // the one playing: versions of a channel can have their own schedules
+  const SchedulePanel(this.c, {super.key, this.stream, this.embedded = false, this.compact = false});
   @override
   State<SchedulePanel> createState() => _SchedulePanelState();
 }
 
 class _SchedulePanelState extends State<SchedulePanel> {
-  late Future<ScheduleData> _schedule = schedules.load(widget.c.id);
+  late Future<ScheduleData> _schedule = _load();
+  Future<ScheduleData> _load() => schedules.load(widget.c, widget.stream);
   late final Timer _tick = Timer.periodic(const Duration(seconds: 30), (_) => setState(() {}));
 
   @override
@@ -88,7 +91,7 @@ class _SchedulePanelState extends State<SchedulePanel> {
   @override
   void didUpdateWidget(SchedulePanel old) {
     super.didUpdateWidget(old);
-    if (old.c.id != widget.c.id) _schedule = schedules.load(widget.c.id);
+    if (old.c.id != widget.c.id || old.stream?.url != widget.stream?.url) _schedule = _load();
   }
 
   @override
@@ -160,7 +163,7 @@ class _SchedulePanelState extends State<SchedulePanel> {
                   initialValue: data.lang,
                   onSelected: (lang) => setState(() {
                     scheduleLang = lang;
-                    _schedule = schedules.load(widget.c.id);
+                    _schedule = _load();
                   }),
                   itemBuilder: (_) => [for (final l in data.langs) PopupMenuItem(value: l, child: Text(languageName(l)))],
                   child: Padding(

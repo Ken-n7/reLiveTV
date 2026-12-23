@@ -583,7 +583,7 @@ class _PlayerPageState extends State<PlayerPage> {
               padding: const EdgeInsets.only(bottom: 24),
               children: [
                 _info(c),
-                Padding(padding: const EdgeInsets.symmetric(horizontal: 12), child: SchedulePanel(c, embedded: true)),
+                Padding(padding: const EdgeInsets.symmetric(horizontal: 12), child: SchedulePanel(c, stream: c.streams.elementAtOrNull(playback.streamIndex), embedded: true)),
               ],
             ),
           ),
@@ -591,7 +591,7 @@ class _PlayerPageState extends State<PlayerPage> {
       );
     }
     final panelWidth = (w * 0.3).clamp(300.0, 420.0);
-    final panel = Padding(padding: const EdgeInsets.fromLTRB(0, 12, 12, 12), child: SchedulePanel(c));
+    final panel = Padding(padding: const EdgeInsets.fromLTRB(0, 12, 12, 12), child: SchedulePanel(c, stream: c.streams.elementAtOrNull(playback.streamIndex)));
     if (canTheater && theater.value) {
       final videoHeight = min(w * 9 / 16, h - 170); // leave room for compact info + a few schedule rows
       return Column(
@@ -653,7 +653,7 @@ class _PlayerPageState extends State<PlayerPage> {
                 ),
                 if (c.streams.length > 1) _sources(c, dense: true),
                 const Divider(),
-                Expanded(child: SchedulePanel(c, compact: true)),
+                Expanded(child: SchedulePanel(c, stream: c.streams.elementAtOrNull(playback.streamIndex), compact: true)),
               ],
             ),
           ),
@@ -1055,6 +1055,7 @@ class _ChannelBannerState extends State<ChannelBanner> {
                                   const SizedBox(height: 4),
                                   OnNow(
                                     c,
+                                    stream: c.streams.elementAtOrNull(playback.streamIndex),
                                     builder: (_, now) => Text(
                                       now?.title ?? channelSubtitle(c),
                                       maxLines: 1,

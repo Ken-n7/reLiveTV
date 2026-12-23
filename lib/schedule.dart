@@ -1,8 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'catalog.dart' show cleanText;
+import 'catalog.dart' show Channel, StreamSource, cleanText;
 import 'data.dart' show cacheRoot, httpClient;
+import 'failover.dart' show orderSources;
 import 'settings.dart';
 
 /// Published twice a day by .github/workflows/schedules.yml (iptv-org's grabber).
@@ -59,11 +60,13 @@ class ScheduleData {
   final List<Programme> programmes;
   final String? lang;
   final List<String> langs;
-  const ScheduleData(this.programmes, {this.lang, this.langs = const []});
+  final Map<String, String> streams; // streams whose listings differ ([streamKeys]) -> their file
+  const ScheduleData(this.programmes, {this.lang, this.langs = const [], this.streams = const {}});
   static const empty = ScheduleData([]);
 }
 
 final _langCode = RegExp(r'^[a-z]{2,3}$');
+final _fileName = RegExp(r'^[A-Za-z0-9-]{1,60}$');
 
 /// One schedule file → [ScheduleData]. Older files have no "lang"/"langs" fields.
 ScheduleData parseScheduleFile(String text) {
@@ -75,7 +78,12 @@ ScheduleData parseScheduleFile(String text) {
             if (l is String && _langCode.hasMatch(l)) l,
         ]
       : <String>[];
-  return ScheduleData(parseSchedule(text), lang: lang, langs: langs);
+  final streams = {
+    if (j is Map && j['streams'] is Map)
+      for (final MapEntry(:key, :value) in (j['streams'] as Map).entries)
+        if (key is String && value is String && _fileName.hasMatch(value)) key: value,
+  };
+  return ScheduleData(parseSchedule(text), lang: lang, langs: langs, streams: streams);
 }
 
 /// Language the viewer picked for schedules (null = each channel's default). Saved on the device.
@@ -86,59 +94,133 @@ set scheduleLang(String? v) => v == null ? prefs.remove('scheduleLang') : prefs.
 /// when this channel offers it and it isn't already the default.
 String? extraLanguage(ScheduleData def, String? preferred) => preferred != null && preferred != def.lang && def.langs.contains(preferred) ? preferred : null;
 
-/// Fetches a channel's schedule only when it's watched or shown on Home; keeps it on the
-/// device until its last programme ends. Channels without one are not asked again for 12 hours.
+final _plutoId = RegExp(r'//jmp2\.uk/plu-([0-9a-f]{24})\b');
+
+/// What a schedule file may call [s], best first: Pluto's id in the address, or the version it plays.
+List<String> streamKeys(StreamSource s) {
+  final id = _plutoId.firstMatch(s.url)?.group(1);
+  return [if (id != null) 'plu-$id' else 'f-${s.feed ?? ''}'];
+}
+
+/// Fetches a channel's schedule only when it's watched or shown, and keeps it on the device.
+/// It is looked up again after [_recheck], as listings change and are published twice a day;
+/// until then, or while offline, the kept one is used.
 class ScheduleStore {
-  final _memory = <String, ScheduleData>{};
-  final _none = <String, DateTime>{};
+  final _memory = <String, ({ScheduleData data, DateTime until})>{};
   final _loading = <String, Future<ScheduleData>>{}; // a channel can be on screen twice (Recently watched and My List)
-  static const _retryMissing = Duration(hours: 12), _maxBytes = 256 << 10;
+  static const _recheck = Duration(hours: 6), _retry = Duration(minutes: 10), _maxBytes = 256 << 10;
 
   Future<Directory> _dir() async => Directory('${(await cacheRoot()).path}/schedules')..createSync(recursive: true);
 
-  bool _fresh(ScheduleData d) => d.programmes.isNotEmpty && d.programmes.last.stop.isAfter(DateTime.now().toUtc());
+  /// Something to show; a main file may also only name the files of single streams.
+  bool _useful(ScheduleData d) => _running(d) || (d.programmes.isEmpty && d.streams.isNotEmpty);
 
-  /// The default-language schedule, or the viewer's preferred language when available.
-  Future<ScheduleData> load(String? channelId) async {
-    if (channelId == null || !_safeId.hasMatch(channelId)) return ScheduleData.empty;
-    final def = await _fetch('$channelId.json');
+  bool _running(ScheduleData d) => d.programmes.isNotEmpty && d.programmes.last.stop.isAfter(DateTime.now().toUtc());
+
+  /// The schedule of [stream], by default the one [c] would start with: its own listings when
+  /// they differ from the channel's, else the viewer's preferred language when available.
+  Future<ScheduleData> load(Channel c, [StreamSource? stream]) async {
+    final id = c.id;
+    if (id == null || !_safeId.hasMatch(id)) return ScheduleData.empty;
+    final def = await _fetch('$id.json');
+    if (def.streams.isNotEmpty && c.streams.isNotEmpty) {
+      final s = stream ?? c.streams[orderSources(c.streams, recentlyFailed()).first];
+      final own = [for (final k in streamKeys(s)) ?def.streams[k]].firstOrNull;
+      if (own != null) {
+        // in the stream's language only, and rather nothing than another version's
+        final data = own == def.lang ? def : await _fetch('$id.$own.json');
+        return ScheduleData(data.programmes, lang: data.lang);
+      }
+    }
     final extra = extraLanguage(def, scheduleLang);
     if (extra == null) return def;
-    final alt = await _fetch('$channelId.$extra.json');
+    final alt = await _fetch('$id.$extra.json');
     return alt.programmes.isEmpty ? def : alt;
   }
 
-  Future<ScheduleData> _fetch(String name) => _loading[name] ??= _fetchNow(name).whenComplete(() {
-    _loading.remove(name);
-  });
+  Future<ScheduleData> _fetch(String name) {
+    final mem = _memory[name];
+    if (mem != null && DateTime.now().isBefore(mem.until) && (mem.data.programmes.isEmpty || _running(mem.data))) return Future.value(mem.data);
+    return _loading[name] ??= _fetchNow(name).whenComplete(() {
+      _loading.remove(name);
+    });
+  }
+
+  ScheduleData _keep(String name, ScheduleData d, Duration time) {
+    _memory[name] = (data: d, until: DateTime.now().add(time));
+    return d;
+  }
 
   Future<ScheduleData> _fetchNow(String name) async {
-    final mem = _memory[name];
-    if (mem != null && _fresh(mem)) return mem;
-    final none = _none[name];
-    if (none != null && DateTime.now().difference(none) < _retryMissing) return ScheduleData.empty;
-
     final file = File('${(await _dir()).path}/$name');
+    ScheduleData? kept;
     if (file.existsSync()) {
       try {
         final d = parseScheduleFile(file.readAsStringSync());
-        if (_fresh(d)) return _memory[name] = d;
+        if (_useful(d)) {
+          kept = d;
+          final left = _recheck - DateTime.now().difference(file.lastModifiedSync());
+          if (left > Duration.zero) return _keep(name, d, left);
+        }
       } catch (_) {}
     }
     try {
-      final res = await httpClient.get(Uri.parse('$scheduleBase/$name')).timeout(const Duration(seconds: 10));
+      // nobody should wait long for a newer copy of what is already here
+      final res = await httpClient.get(Uri.parse('$scheduleBase/$name')).timeout(Duration(seconds: kept == null ? 10 : 3));
       if (res.statusCode == 200 && res.bodyBytes.length <= _maxBytes) {
-        final d = parseScheduleFile(res.body);
-        if (_fresh(d)) {
-          file.writeAsStringSync(res.body);
-          return _memory[name] = d;
+        final body = utf8.decode(res.bodyBytes);
+        final d = parseScheduleFile(body);
+        if (_useful(d)) {
+          file.writeAsStringSync(body);
+          return _keep(name, d, _recheck);
         }
+      } else if (res.statusCode == 404) {
+        if (kept != null) file.deleteSync(); // withdrawn, e.g. it was for another version of the channel
+        return _keep(name, ScheduleData.empty, _recheck);
       }
     } catch (_) {
-      return ScheduleData.empty; // offline or slow: just no schedule this time
+      // offline or slow: what is here, else no schedule this time
+      return kept == null ? ScheduleData.empty : _keep(name, kept, _retry);
     }
-    _none[name] = DateTime.now();
-    return ScheduleData.empty;
+    return _keep(name, kept ?? ScheduleData.empty, kept == null ? const Duration(hours: 1) : _retry);
+  }
+
+  Future<Map<String, String>>? _exact;
+  DateTime _exactAt = DateTime(0);
+
+  /// Channels whose schedule was matched by the stream's own id, for the guide,
+  /// with its language. Empty when offline on a first launch.
+  Future<Map<String, String>> exact() {
+    if (_exact != null && DateTime.now().difference(_exactAt) < _recheck) return _exact!;
+    _exactAt = DateTime.now();
+    return _exact = _loadExact().then((ids) {
+      if (ids.isEmpty) _exact = null; // ask again next time
+      return ids;
+    });
+  }
+
+  Future<Map<String, String>> _loadExact() async {
+    Map<String, String> parse(String text) => {
+      if (jsonDecode(text) case {'exact': final Map ids})
+        for (final MapEntry(:key, :value) in ids.entries)
+          if (key is String && value is String) key: value,
+    };
+    final file = File('${(await _dir()).path}/index.json');
+    try {
+      final here = file.existsSync() ? file.readAsStringSync() : null;
+      if (here != null && DateTime.now().difference(file.lastModifiedSync()) < _recheck) return parse(here);
+      try {
+        final res = await httpClient.get(Uri.parse('$scheduleBase/index.json')).timeout(const Duration(seconds: 10));
+        if (res.statusCode == 200) {
+          final ids = parse(res.body);
+          file.writeAsStringSync(res.body);
+          return ids;
+        }
+      } catch (_) {}
+      return here == null ? const {} : parse(here);
+    } catch (_) {
+      return const {};
+    }
   }
 
   /// Deletes schedules that have run out (called at start-up). They cover two days, so the

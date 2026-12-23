@@ -36,6 +36,9 @@ Each release includes a `SHA256SUMS` file for checking the downloads.
   country/region, language and category.
 - **What's on now**: Home shows the current programme and how far it has got for
   the channels you saved or watched, when a schedule exists.
+- **TV guide**: channels by time, with a red line at now; on phones, what's on and
+  what's next. Shows your own channels, and by category the ones whose schedule is
+  known to belong to the stream that plays.
 - **My List**: save channels you like; they stay on your device.
 - **Recently watched**: the last channels you opened are one tap away on Home.
 - **Channel up/down**: step through the list you picked a channel from with the
@@ -67,9 +70,9 @@ and your country. Channels removed from iptv-org after a copyright complaint
 
 No accounts, no analytics, no tracking. Your list and settings are stored only
 on your device. The app talks to iptv-org's public API (channel list), to this
-project's GitHub Pages (schedules of the channels you watch or have on Home), to
-the sites hosting the channel logos, and to the stream servers of the channels
-you open. Once a day it asks GitHub whether there is a newer release.
+project's GitHub Pages (schedules of the channels you watch, have on Home or look
+at in the guide), to the sites hosting the channel logos, and to the stream servers
+of the channels you open. Once a day it asks GitHub whether there is a newer release.
 
 ## Build from source
 

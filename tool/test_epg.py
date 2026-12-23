@@ -12,7 +12,7 @@ from pathlib import Path  # noqa: E402
 
 
 def test_build():
-    lines, _ = build(
+    lines, *_ = build(
         sites=["first.com", "second.com"],
         streams=[{"channel": c, "url": "https://x/" + c} for c in ("A.ph", "B.us", "Old.us", "Blocked.us")]
         + [{"channel": "Rtmp.us", "url": "rtmp://x"}],
@@ -49,12 +49,12 @@ def test_languages():
     ]
     streams = [{"channel": c, "url": "https://x/" + c} for c in ("CN.us", "Canal.mx")]
     sites = ["ru-site.com", "mx-site.com", "us-site.com", "other-en.com"]
-    lines, order = build(sites, streams, [], [], guides, feeds)
+    lines, order, *_ = build(sites, streams, [], [], guides, feeds)
     assert len(lines) == 6, lines  # every language once per channel
     assert not any("other-en.com" in l for l in lines), "one site per channel and language"
     assert order["CN.us"] == ["en", "es", "ru"], order  # main language, then other spoken, then the rest
     assert order["Canal.mx"] == ["es", "en", "ru"], order
-    _, order = build(sites[:3], streams[:1], [], [], guides[:3], [])
+    _, order, *_ = build(sites[:3], streams[:1], [], [], guides[:3], [])
     assert order["CN.us"][0] == "en", "without language info, English first"
 
 
@@ -96,11 +96,14 @@ def test_versions():
         {"channel": "Lone.us", "feed": "US", "site": "first.com", "site_id": "PlutoTV/uk#" + "e" * 24, "lang": "en"},
         {"channel": "Odd.us", "feed": "West", "site": "first.com", "site_id": "odd", "lang": "en"},
     ]
-    lines, order = build(["first.com", "second.com", "pluto.tv"], streams, [], [], guides, feeds)
+    lines, order, own, exact = build(["first.com", "second.com", "pluto.tv"], streams, [], [], guides, feeds)
     text = "\n".join(lines)
     assert f'xmltv_id="Fast.us" site_id="{us}"' in text and '"f1"' not in text, "the stream's own Pluto id wins"
     assert order["Fast.us"] == ["en", "pt"], order
-    assert '"m1"' in text and uk not in text, "mostly other streams: Pluto's listing doesn't jump the queue"
+    assert own["Fast.us"] == {f"plu-{us}": "en", f"plu-{br}": "pt"}, "each stream is told its file"
+    assert exact == ["Fast.us"], exact
+    assert own["Mixed.us"] == {f"plu-{uk}": f"plu-{uk}"}, "Pluto's stream keeps its own listing"
+    assert '"m1"' in text and f'xmltv_id="Mixed.us" site_id="{uk}"' not in text, "mostly other streams: Pluto's listing doesn't jump the queue"
     assert '"hd"' in text and "plus1" not in text, "a +1 feed is an hour late"
     assert "Show.us" not in order, "another time zone: better no schedule than a wrong one"
     assert "Late.uk" not in order, "only a +1 stream: the normal listing is an hour early"
@@ -110,15 +113,25 @@ def test_versions():
 
 def test_publish():
     progs = [[100, 200, "Show"]]
-    by_lang = {"ru": {"CN.us": progs}, "en": {"CN.us": progs, "B.uk": progs}}
+    by_lang = {"ru": {"CN.us": progs, "CN.us~f-West": progs}, "en": {"CN.us": progs, "B.uk": progs, "Solo.us~plu-9": progs}}
+    plan = {
+        "langs": {"CN.us": ["en", "es", "ru"], "B.uk": ["en"], "Gone.uk": ["en"]},
+        "streams": {"CN.us": {"plu-1": "ru", "plu-2": "es", "f-West": "f-West", "f-North": "f-North"}, "Solo.us": {"plu-9": "plu-9"}},
+        "exact": ["B.uk", "Gone.uk"],
+    }
     with tempfile.TemporaryDirectory() as d:
-        n = publish(by_lang, {"CN.us": ["en", "es", "ru"]}, Path(d), now=50)
-        assert n == 2
+        n = publish(by_lang, plan, Path(d), now=50)
+        assert n == 3
         default = json.loads((Path(d) / "CN.us.json").read_text())
         assert default["lang"] == "en" and default["langs"] == ["en", "ru"], default  # es had no listings
         assert json.loads((Path(d) / "CN.us.ru.json").read_text())["lang"] == "ru"
         assert json.loads((Path(d) / "B.uk.json").read_text())["langs"] == ["en"]
-        assert json.loads((Path(d) / "index.json").read_text())["channels"] == ["B.uk", "CN.us"]
+        assert json.loads((Path(d) / "index.json").read_text())["channels"] == ["B.uk", "CN.us", "Solo.us"]
+        assert json.loads((Path(d) / "index.json").read_text())["exact"] == {"B.uk": "en"}
+        assert default["streams"] == plan["streams"]["CN.us"], "also the ones that could not be grabbed"
+        assert json.loads((Path(d) / "Solo.us.json").read_text())["streams"] == {"plu-9": "plu-9"}, "main listing failed, the stream's own is still found"
+        assert (Path(d) / "Solo.us.plu-9.json").exists()
+        assert json.loads((Path(d) / "CN.us.f-West.json").read_text())["p"] == progs
 
 
 def test_split():

@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:tv_channels/catalog.dart';
 import 'package:tv_channels/schedule.dart';
 
 int s(String iso) => DateTime.parse(iso).millisecondsSinceEpoch ~/ 1000;
@@ -55,5 +56,14 @@ void main() {
     expect(extraLanguage(d, 'ru'), isNull, reason: 'channel has no Russian listings');
     expect(languageName('tl'), 'Filipino');
     expect(languageName('xx'), 'XX');
+  });
+
+  test("a stream's own listings", () {
+    final id = 'a' * 24;
+    expect(streamKeys(StreamSource(url: 'https://jmp2.uk/plu-$id.m3u8', feed: 'US')), ['plu-$id'], reason: "Pluto's id beats the feed");
+    expect(streamKeys(StreamSource(url: 'https://x/1', feed: 'West')), ['f-West']);
+    expect(streamKeys(StreamSource(url: 'https://x/1')), ['f-']);
+    final d = parseScheduleFile(jsonEncode({'streams': {'f-West': 'f-West', 'f-Bad': '../x', 'n': 1}, 'p': []}));
+    expect(d.streams, {'f-West': 'f-West'}, reason: 'unsafe file names dropped');
   });
 }

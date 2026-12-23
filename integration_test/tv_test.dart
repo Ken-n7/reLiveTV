@@ -9,6 +9,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
+import 'package:tv_channels/guide.dart';
 import 'package:tv_channels/main.dart' as app;
 import 'package:tv_channels/platform.dart';
 import 'package:tv_channels/player.dart';
@@ -105,6 +106,35 @@ void main() {
       await key(t, LogicalKeyboardKey.arrowDown);
     }
     expect(focusedCard(), isNotNull, reason: 'and down reaches the cards again');
+
+    // the guide: down from the choices reaches the grid, whose cursor moves with the arrows
+    await t.tap(find.text('Guide').first);
+    await wait(t, 3000);
+    final grid = find.byType(GuideGrid);
+    if (grid.evaluate().isNotEmpty) {
+      bool inGrid() => FocusManager.instance.primaryFocus?.context?.findAncestorWidgetOfExactType<GuideGrid>() != null;
+      await key(t, LogicalKeyboardKey.arrowRight);
+      for (var i = 0; i < 4 && !inGrid(); i++) {
+        await key(t, LogicalKeyboardKey.arrowDown);
+      }
+      expect(inGrid(), isTrue, reason: 'arrows reach the guide');
+      await key(t, LogicalKeyboardKey.arrowDown);
+      await key(t, LogicalKeyboardKey.arrowRight);
+      await shot(t, 'tv-guide');
+      for (var i = 0; i < 4 && inGrid(); i++) {
+        await key(t, LogicalKeyboardKey.arrowLeft);
+      }
+      expect(inGrid(), isFalse, reason: 'left gets back out of the guide');
+    } else {
+      // ignore: avoid_print
+      print('SKIPPED guide check: the published schedules list no channels for it');
+    }
+    await t.tap(find.text('Discover'));
+    await wait(t, 800);
+    for (var i = 0; i < 20 && focusedCard() == null; i++) {
+      await key(t, i == 0 ? LogicalKeyboardKey.arrowRight : LogicalKeyboardKey.arrowDown);
+    }
+    expect(focusedCard(), isNotNull);
 
     // Select opens the channel
     await key(t, LogicalKeyboardKey.select);

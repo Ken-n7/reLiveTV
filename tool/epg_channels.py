@@ -1,7 +1,8 @@
 """Builds the channel list for iptv-org's schedule grabber: every channel reLiveTV
 can play that has a schedule on one of the sites in tool/epg_sites.txt, in every
 language those sites offer (one site per channel and language), plus each channel's
-language order (best first) for the splitter. Listings must be for a version (feed) of
+language order (best first), the streams with a listing of their own and the exactly
+matched channels, for the splitter. Listings must be for a version (feed) of
 the channel that a stream plays: Pluto streams are matched by the id in their address,
 the rest by feed, then by time zone; a listing from another time zone is left out.
 
@@ -38,6 +39,7 @@ ISO3_TO_1 = {
 
 PLUTO = re.compile(r"//jmp2\.uk/plu-([0-9a-f]{24})\b")  # Pluto's own channel id
 TIMESHIFT = re.compile(r"plus\d", re.I)  # "Plus1" feeds: same time zone, an hour later
+SAFE_FEED = re.compile(r"^[A-Za-z0-9]{1,40}$")  # becomes part of a file name
 
 
 def offsets(feed, at):
@@ -52,7 +54,9 @@ def offsets(feed, at):
 
 
 def build(sites, streams, channels, blocklist, guides, feeds=()):
-    """Pure: returns (<channel> lines, {channel: [languages, best first]}).
+    """Pure: returns (<channel> lines, {channel: [languages, best first]},
+    {channel: {stream: file}}, [channels matched by Pluto id]). A stream is "plu-<Pluto id>"
+    or "f-<feed>", its file the language or the stream's own name.
     One guide source per channel and language (first site in `sites` wins). Language
     order: the channel's main language, its other languages, English, then the rest
     (a US channel listed by a Russian site must not default to Russian listings)."""
@@ -82,6 +86,7 @@ def build(sites, streams, channels, blocklist, guides, feeds=()):
         by_channel.setdefault(f.get("channel"), {})[f.get("id")] = f
         if f.get("is_main"):
             main_feed[f.get("channel")] = f.get("id")
+    other_feeds = {}  # channel -> feeds played by streams that aren't Pluto's
     played, pluto, total = {}, {}, {}  # channel -> feeds its streams play / Pluto ids, main feed first / stream count
     for s in sorted(streams, key=lambda s: s.get("feed") not in (None, main_feed.get(s.get("channel")))):
         ch, url = s.get("channel"), str(s.get("url", ""))
@@ -91,6 +96,8 @@ def build(sites, streams, channels, blocklist, guides, feeds=()):
         total[ch] = total.get(ch, 0) + 1
         if m := PLUTO.search(url):
             pluto.setdefault(ch, []).append(m[1])
+        elif feed := s.get("feed") or main_feed.get(ch):
+            other_feeds.setdefault(ch, set()).add(feed)
 
     at = datetime.now(timezone.utc)
 
@@ -127,27 +134,71 @@ def build(sites, streams, channels, blocklist, guides, feeds=()):
         fits = match(ch, e.get("feed"))
         if fits is not None:
             offer(ch, e.get("lang") or "en", (fits, rank[site], 0), e)
-    lines, order = [], {}
-    for (ch, lang), (_, e) in sorted(best.items(), key=lambda kv: kv[0]):
-        xmltv_id = ch + (f"@{e['feed']}" if e.get("feed") else "")
+    lines, order, own, exact = [], {}, {}, []
+
+    def line(xmltv_id, lang, e):
         lines.append(
             f'  <channel site={quoteattr(e["site"])} lang={quoteattr(lang)} '
-            f'xmltv_id={quoteattr(xmltv_id)} site_id={quoteattr(e["site_id"])}>{escape(e.get("site_name") or ch)}</channel>'
+            f'xmltv_id={quoteattr(xmltv_id)} site_id={quoteattr(e["site_id"])}>{escape(e.get("site_name") or e["channel"])}</channel>'
         )
+
+    for (ch, lang), (_, e) in sorted(best.items(), key=lambda kv: kv[0]):
+        line(ch + (f"@{e['feed']}" if e.get("feed") else ""), lang, e)
         order.setdefault(ch, []).append(lang)
+
+    def same_programmes(ch, a, b):  # SD and HD, not East and West, nor +1
+        if [m and m[0].lower() for m in map(TIMESHIFT.search, (a or "", b or ""))].count(None) == 1:
+            return False
+        a, b = (by_channel.get(ch, {}).get(f, {}) for f in (a, b))
+        return all(a.get(k) == b.get(k) for k in ("timezones", "broadcast_area", "languages"))
+
+    per_feed = {}  # (channel, feed) -> its listings
+    for e in guides:
+        ch, site = e.get("channel"), e.get("site")
+        if ch in order and site in rank and site != "pluto.tv" and e.get("site_id") and not e["site_id"].startswith("PlutoTV/"):
+            per_feed.setdefault((ch, e.get("feed") or main_feed.get(ch)), []).append(e)
     for ch, langs in order.items():
         langs.sort(key=lambda l: (best[(ch, l)][0][0] >= 0, fit(ch, l), best[(ch, l)][0]))  # the stream's own Pluto listing first
-    return lines, order
+        default = best[(ch, langs[0])][1]
+        if default["site"] == "pluto.tv" and default["site_id"] in pluto.get(ch, ()):
+            exact.append(ch)
+        files = {}
+        for pid in dict.fromkeys(pluto.get(ch, ())):
+            if e := by_id.get(pid):
+                lang = e.get("lang") or "en"
+                shared = best.get((ch, lang), (0, {}))[1].get("site_id") == pid
+                files[f"plu-{pid}"] = lang if shared else f"plu-{pid}"
+                if not shared:
+                    line(f"{ch}@~plu-{pid}", lang, {**e, "channel": ch})
+        for feed in sorted(other_feeds.get(ch, ())):
+            if not SAFE_FEED.match(feed) or (default["site"] != "pluto.tv" and same_programmes(ch, feed, default.get("feed") or main_feed.get(ch))):
+                continue
+            if found := per_feed.get((ch, feed)):
+                e = min(found, key=lambda e: (fit(ch, e.get("lang") or "en"), rank[e["site"]]))
+                lang = e.get("lang") or "en"
+                shared = best.get((ch, lang), (0, {}))[1] is e
+                files[f"f-{feed}"] = lang if shared else f"f-{feed}"
+                if not shared:
+                    line(f"{ch}@~f-{feed}", lang, e)
+        if f := files.get(f"f-{main_feed.get(ch)}"):
+            files["f-"] = f  # streams that don't say which feed they play
+        # the channel's main file is the default, except for Pluto: its streams are always named, so
+        # that a language the viewer prefers can't bring up another country's version
+        files = {k: v for k, v in files.items() if v != langs[0] or k.startswith("plu-")}
+        if files:
+            own[ch] = files
+    return lines, order, own, exact
 
 
 def main(sites_file, out, langs_out):
     sites = [l.strip() for l in open(sites_file) if l.strip() and not l.lstrip().startswith("#")]
-    lines, order = build(sites, get("streams"), get("channels"), get("blocklist"), get("guides"), get("feeds"))
+    lines, order, own, exact = build(sites, get("streams"), get("channels"), get("blocklist"), get("guides"), get("feeds"))
     with open(out, "w", encoding="utf-8") as f:
         f.write('<?xml version="1.0" encoding="UTF-8"?>\n<channels>\n' + "\n".join(lines) + "\n</channels>\n")
     with open(langs_out, "w", encoding="utf-8") as f:
-        json.dump(order, f, separators=(",", ":"))
-    print(f"{len(order)} channels, {len(lines)} channel-language sources from {len(sites)} sites")
+        json.dump({"langs": order, "streams": own, "exact": exact}, f, separators=(",", ":"))
+    print(f"{len(order)} channels, {len(lines)} channel-language sources from {len(sites)} sites; "
+          f"{sum(map(len, own.values()))} streams with their own, {len(exact)} channels matched exactly")
 
 
 if __name__ == "__main__":
