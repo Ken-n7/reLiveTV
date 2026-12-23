@@ -5,7 +5,7 @@ import 'catalog.dart' show cleanText;
 import 'data.dart' show cacheRoot, httpClient;
 import 'settings.dart';
 
-/// Published daily by .github/workflows/schedules.yml (iptv-org's grabber).
+/// Published twice a day by .github/workflows/schedules.yml (iptv-org's grabber).
 const scheduleBase = String.fromEnvironment('SCHEDULE_BASE', defaultValue: 'https://ken-n7.github.io/reLiveTV/schedules'); // overridable for tests
 final _safeId = RegExp(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$');
 

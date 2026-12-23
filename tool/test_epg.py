@@ -133,6 +133,9 @@ def test_split():
   <programme channel="A.ph@SD" start="20261102100000 +0000" stop="20261102120000 +0000"><title>Thin feed</title></programme>
   <programme channel="A.ph@HD" start="20261105100000 +0000" stop="20261105110000 +0000"><title>Too far</title></programme>
   <programme channel="../evil" start="20261102100000 +0000" stop="20261102110000 +0000"><title>x</title></programme>
+  <programme channel="P.us" start="20261102100000 +0000" stop="20261102110000 +0000"><title>Real</title></programme>
+  <programme channel="P.us" start="20261102110000 +0000" stop="20261105110000 +0000"><title>P Channel</title></programme>
+  <programme channel="Loop.us" start="20261102090000 +0000" stop="20261103090000 +0000"><title>All day</title></programme>
   <programme channel="B.us" start="bad" stop="20261102110000 +0000"><title>x</title></programme>
 </tv>"""
     with tempfile.NamedTemporaryFile("w", suffix=".xml", delete=False) as f:
@@ -141,6 +144,8 @@ def test_split():
         out = split(f.name, now, hours=48)
     finally:
         os.unlink(f.name)
+    assert [p[2] for p in out.pop("P.us")] == ["Real"], "the block after the last real programme is filler"
+    assert [p[2] for p in out.pop("Loop.us")] == ["All day"], "a channel's only programme stays"
     assert list(out) == ["A.ph"], out  # feeds merge to the channel id; unsafe/bad dropped
     assert [p[2] for p in out["A.ph"]] == ["Now news", "Next"], out  # fullest feed, cleaned, finished/far dropped
 

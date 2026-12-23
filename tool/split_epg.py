@@ -21,6 +21,7 @@ from pathlib import Path
 SAFE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$")  # becomes a file name
 CONTROL = re.compile(r"[\x00-\x1f\x7f]+")
 MAX_PER_CHANNEL = 300
+FILLER = 12 * 3600
 
 
 def parse_time(s):
@@ -73,6 +74,10 @@ def split(guide_path, now, hours=48):
         for p in progs:
             if not dedup or p[0] >= dedup[-1][1] or p[0] != dedup[-1][0]:
                 dedup.append(p)
+        # Pluto lists 24 hours, then one block of days with the channel's name. Kept, it would
+        # show as a programme and the app would hold on to the file until that block ends.
+        if len(dedup) > 1 and dedup[-1][0] > now and dedup[-1][1] - dedup[-1][0] > FILLER:
+            dedup.pop()
         result[cid] = [[a, b, t] for a, b, t, _ in dedup[:MAX_PER_CHANNEL]]
     return result
 

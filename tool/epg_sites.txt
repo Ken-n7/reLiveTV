@@ -1,4 +1,4 @@
-# Schedule websites the daily job grabs, in priority order: a channel listed by several
+# Schedule websites the schedules job grabs, in priority order: a channel listed by several
 # sites is grabbed from the first one only. Names come from iptv-org's guides.json.
 # Start: the 20 sites covering the most channels reLiveTV can play, plus the only
 # Philippine one. Add or remove a line to change coverage.

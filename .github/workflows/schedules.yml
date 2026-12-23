@@ -1,11 +1,13 @@
 name: schedules
 
-# Daily TV schedules: iptv-org's grabber collects ~2 days of listings, then each
+# TV schedules, twice a day: iptv-org's grabber collects ~2 days of listings, then each
 # channel's schedule is published as a tiny JSON file on GitHub Pages:
 #   https://ken-n7.github.io/reLiveTV/schedules/<channel id>.json
 on:
   schedule:
-    - cron: '30 1 * * *' # after iptv-org's nightly update (~00:13 UTC)
+    # Twice a day because Pluto (800 channels) only lists 24 hours ahead, and GitHub often
+    # starts scheduled jobs hours late. The first one follows iptv-org's update (~00:13 UTC).
+    - cron: '30 1,13 * * *'
   workflow_dispatch:
 
 permissions: {} # each job asks only for what it needs
