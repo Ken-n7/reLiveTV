@@ -58,6 +58,56 @@ def test_languages():
     assert order["CN.us"][0] == "en", "without language info, English first"
 
 
+def test_versions():
+    """Listings must be for the version of the channel that a stream plays."""
+    us, uk, br = "a" * 24, "b" * 24, "c" * 24
+    streams = [
+        {"channel": "Fast.us", "feed": "US", "url": f"https://jmp2.uk/plu-{us}.m3u8"},
+        {"channel": "Fast.us", "feed": "Brazil", "url": f"https://jmp2.uk/plu-{br}.m3u8"},
+        {"channel": "Mixed.us", "feed": "US", "url": f"https://jmp2.uk/plu-{uk}.m3u8"},
+        {"channel": "Mixed.us", "feed": "US", "url": "https://x/1"},
+        {"channel": "Mixed.us", "feed": "US", "url": "https://x/2"},
+        {"channel": "Movies.uk", "feed": None, "url": "https://x/3"},
+        {"channel": "Show.us", "feed": "Canada", "url": "https://x/4"},
+        {"channel": "Odd.us", "feed": "East", "url": "https://x/5"},
+        {"channel": "Late.uk", "feed": "Plus1", "url": "https://x/6"},
+        {"channel": "Lone.us", "feed": "US", "url": f"https://jmp2.uk/plu-{'d' * 24}.m3u8"},
+    ]
+    feeds = [
+        {"channel": "Fast.us", "id": "US", "is_main": True, "languages": ["eng"], "timezones": ["America/New_York"]},
+        {"channel": "Movies.uk", "id": "SD", "is_main": True, "timezones": ["Europe/London"]},
+        {"channel": "Movies.uk", "id": "HD", "timezones": ["Europe/London"]},
+        {"channel": "Movies.uk", "id": "Plus1", "timezones": ["Europe/London"]},
+        {"channel": "Show.us", "id": "Canada", "is_main": True, "timezones": ["America/Toronto"]},
+        {"channel": "Show.us", "id": "Germany", "timezones": ["Europe/Berlin"]},
+        {"channel": "Odd.us", "id": "East", "is_main": True, "timezones": ["Not/AZone"]},
+    ]
+    guides = [
+        {"channel": "Fast.us", "feed": "US", "site": "first.com", "site_id": "f1", "lang": "en"},
+        {"channel": "Elsewhere.us", "feed": "US", "site": "pluto.tv", "site_id": us, "lang": "en"},  # filed under another channel
+        {"channel": "Fast.us", "feed": "Brazil", "site": "pluto.tv", "site_id": br, "lang": "pt"},
+        {"channel": "Mixed.us", "feed": "US", "site": "pluto.tv", "site_id": uk, "lang": "en"},
+        {"channel": "Mixed.us", "feed": "US", "site": "first.com", "site_id": "m1", "lang": "en"},
+        {"channel": "Movies.uk", "feed": "Plus1", "site": "first.com", "site_id": "plus1", "lang": "en"},
+        {"channel": "Movies.uk", "feed": "HD", "site": "second.com", "site_id": "hd", "lang": "en"},
+        {"channel": "Show.us", "feed": "Germany", "site": "first.com", "site_id": "de", "lang": "de"},
+        {"channel": "Late.uk", "feed": "SD", "site": "first.com", "site_id": "early", "lang": "en"},
+        {"channel": "Lone.us", "feed": "US", "site": "pluto.tv", "site_id": "e" * 24, "lang": "en"},
+        {"channel": "Lone.us", "feed": "US", "site": "first.com", "site_id": "PlutoTV/uk#" + "e" * 24, "lang": "en"},
+        {"channel": "Odd.us", "feed": "West", "site": "first.com", "site_id": "odd", "lang": "en"},
+    ]
+    lines, order = build(["first.com", "second.com", "pluto.tv"], streams, [], [], guides, feeds)
+    text = "\n".join(lines)
+    assert f'xmltv_id="Fast.us" site_id="{us}"' in text and '"f1"' not in text, "the stream's own Pluto id wins"
+    assert order["Fast.us"] == ["en", "pt"], order
+    assert '"m1"' in text and uk not in text, "mostly other streams: Pluto's listing doesn't jump the queue"
+    assert '"hd"' in text and "plus1" not in text, "a +1 feed is an hour late"
+    assert "Show.us" not in order, "another time zone: better no schedule than a wrong one"
+    assert "Late.uk" not in order, "only a +1 stream: the normal listing is an hour early"
+    assert "Lone.us" not in order, "another country's Pluto id"
+    assert '"odd"' in text, "unknown time zones are kept"
+
+
 def test_publish():
     progs = [[100, 200, "Show"]]
     by_lang = {"ru": {"CN.us": progs}, "en": {"CN.us": progs, "B.uk": progs}}
@@ -110,6 +160,7 @@ if __name__ == "__main__":
     test_report()
     test_build()
     test_languages()
+    test_versions()
     test_publish()
     test_split()
     print("ok")
