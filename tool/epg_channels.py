@@ -194,7 +194,7 @@ def well_known(guides, order, least=3):
     """Channels many listing sites carry, most first: the best sign there is of what people know."""
     sites = {}
     for e in guides:
-        if e.get("channel") in order:
+        if e.get("channel") and e["channel"] in order:  # both lists have entries without one
             sites.setdefault(e["channel"], set()).add(e.get("site"))
     return sorted((c for c, s in sites.items() if len(s) >= least), key=lambda c: (-len(sites[c]), c))
 

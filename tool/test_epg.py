@@ -113,7 +113,8 @@ def test_versions():
 
 def test_well_known():
     guides = [{"channel": c, "site": s} for c, n in (("Few.us", 2), ("Many.us", 5), ("Some.us", 3), ("Dead.us", 9)) for s in "abcdefghi"[:n]]
-    assert well_known(guides + guides, {"Few.us", "Many.us", "Some.us"}) == ["Many.us", "Some.us"]
+    guides += [{"channel": None, "site": s} for s in "abcd"]
+    assert well_known(guides + guides, {None, "Few.us", "Many.us", "Some.us"}) == ["Many.us", "Some.us"]
 
 
 def test_publish():
