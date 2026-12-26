@@ -7,6 +7,10 @@ import 'main.dart' show SheetTitle, store;
 import 'schedule.dart';
 import 'theme.dart';
 
+/// 20:26 or 8:26 PM, as the device is set.
+String clockTime(BuildContext context, DateTime wall) =>
+    MaterialLocalizations.of(context).formatTimeOfDay(TimeOfDay.fromDateTime(wall), alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context));
+
 /// Rebuilds [builder] with the programme on air on [c] now; null while that isn't known, or
 /// when the channel has no schedule.
 class OnNow extends StatefulWidget {
@@ -114,7 +118,7 @@ class _SchedulePanelState extends State<SchedulePanel> {
     return (null, 'My time');
   }
 
-  String _time(BuildContext context, DateTime utc, int? off) => MaterialLocalizations.of(context).formatTimeOfDay(TimeOfDay.fromDateTime(wallClock(utc, off)));
+  String _time(BuildContext context, DateTime utc, int? off) => clockTime(context, wallClock(utc, off));
 
   String _day(BuildContext context, DateTime wall, DateTime today) {
     final d = DateTime(wall.year, wall.month, wall.day);

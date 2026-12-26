@@ -403,27 +403,51 @@ String? homeCountry(Catalog cat, Set<String> keys, String? deviceRegion) {
 typedef BrowseRow = ({String title, String? country, List<Channel> channels});
 
 /// Discover's rows: the viewer's country, then categories, biggest first ("General" says
-/// nothing about a channel, so it goes last). Each row starts with what is most likely to
-/// play here: with a logo, not geo-blocked, from [home], on air all day.
-List<BrowseRow> browseRows(Catalog cat, String? home) {
-  int rank(Channel c) {
-    final local = home != null && c.countryCode == home;
+/// nothing about a channel, so it goes last). Each row starts with what is likely to play here
+/// (with a logo, not geo-blocked, on air all day), and of that with what people know: [known] has
+/// channels by fame, [exact] the ones of a big network. Those from [home] or in its languages lead.
+List<BrowseRow> browseRows(Catalog cat, String? home, {Map<String, int> known = const {}, Set<String> exact = const {}}) {
+  final own = home == null ? const <Channel>[] : [for (final c in cat.channels) if (c.countryCode == home) c];
+  final spoken = <String, int>{};
+  for (final l in own.expand((c) => c.languages)) {
+    spoken[l] = (spoken[l] ?? 0) + 1;
+  }
+  final understood = {for (final e in spoken.entries) if (e.value * 5 >= own.length) e.key}; // by a fifth of the channels
+
+  int unlikely(Channel c) {
     final badges = c.badges;
-    return (c.logo == null ? 8 : 0) + (!local && badges.contains('Geo-blocked') ? 4 : 0) + (local ? 0 : 2) + (badges.contains('Not 24/7') ? 1 : 0);
+    return (c.logo == null ? 4 : 0) + ((home == null || c.countryCode != home) && badges.contains('Geo-blocked') ? 2 : 0) + (badges.contains('Not 24/7') ? 1 : 0);
   }
 
-  final best = _ranked(cat.channels, 16, rank);
+  int rank(Channel c) {
+    final local = home != null && c.countryCode == home;
+    final mine = local || c.languages.any(understood.contains);
+    final tier = known.containsKey(c.id) ? (local ? 0 : (mine ? 1 : 4)) : (local ? (exact.contains(c.id) ? 2 : 3) : (mine ? 5 : 6));
+    return (unlikely(c) * 7 + tier) * 100000 + (known[c.id] ?? 0);
+  }
+
+  // A–Z where nothing else decides (List.sort isn't stable)
+  final best = [for (final (i, c) in cat.channels.indexed) (rank(c), i, c)]..sort((a, b) => a.$1 != b.$1 ? a.$1 - b.$1 : a.$2 - b.$2);
   final byCategory = <String, List<Channel>>{};
-  for (final c in best) {
+  for (final (_, _, c) in best) {
     for (final k in c.categories) {
       (byCategory[k] ??= []).add(c);
     }
   }
   int size(MapEntry<String, List<Channel>> e) => e.key == 'General' ? 0 : e.value.length;
-  final local = home == null ? const <Channel>[] : [for (final c in best) if (c.countryCode == home) c];
+  final local = home == null ? const <Channel>[] : [for (final (_, _, c) in best) if (c.countryCode == home) c];
+
+  // what one row starts with, the next ones show further on
+  final shown = <Channel>{};
+  List<Channel> fresh(List<Channel> row) {
+    final first = row.where((c) => !shown.contains(c) && unlikely(c) == 0).take(6).toSet();
+    shown.addAll(first);
+    return [...first, ...row.where((c) => !first.contains(c))];
+  }
+
   return [
-    if (local.isNotEmpty) (title: cat.countryInfo[home]!.name, country: home, channels: local),
-    for (final e in byCategory.entries.toList()..sort((a, b) => size(b) - size(a))) (title: e.key, country: null, channels: e.value),
+    if (local.isNotEmpty) (title: cat.countryInfo[home]!.name, country: home, channels: fresh(local)),
+    for (final e in byCategory.entries.toList()..sort((a, b) => size(b) - size(a))) (title: e.key, country: null, channels: fresh(e.value)),
   ];
 }
 

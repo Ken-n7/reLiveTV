@@ -340,9 +340,18 @@ Rect miniRect(BuildContext context) {
 /// YouTube-style watch page route: grows out of [from] (or the mini player)
 /// and always shrinks back into the mini player, video corner pinned to
 /// the target's corner so the video visibly becomes the mini player.
+/// TVs: the watch page is up and has finished growing, so the picture may use the whole screen.
+final tvFullScreen = ValueNotifier(false);
+
 class _GrowRoute extends PageRoute<void> {
   final Rect? from;
   _GrowRoute(this.from);
+
+  @override
+  void install() {
+    super.install();
+    if (isTv) animation!.addStatusListener((s) => tvFullScreen.value = s == AnimationStatus.completed);
+  }
 
   @override
   Color? get barrierColor => null;
@@ -570,6 +579,7 @@ class _PlayerPageState extends State<PlayerPage> {
     final wide = w >= 600 && w > h;
     final tall = h >= 520; // room for info under the video (not a phone held sideways)
     final canTheater = wide && tall;
+    if (isTv) return SizedBox.expand(child: _video(context, c, canTheater: false)); // the rest is a press of Down away
     final video = AspectRatio(
       aspectRatio: 16 / 9,
       child: _video(context, c, canTheater: canTheater),
@@ -618,45 +628,7 @@ class _PlayerPageState extends State<PlayerPage> {
         children: [
           Expanded(child: Center(child: video)),
           // one slim column: name + My List, then the schedule, no floating cards
-          Container(
-            width: (w * 0.36).clamp(260.0, 340.0),
-            color: card,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
-                  child: Row(
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              c.name,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
-                            ),
-                            Text(
-                              channelSubtitle(c),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(fontSize: 12, color: text2),
-                            ),
-                          ],
-                        ),
-                      ),
-                      MyListButton(c, compact: true),
-                    ],
-                  ),
-                ),
-                if (c.streams.length > 1) _sources(c, dense: true),
-                const Divider(),
-                Expanded(child: SchedulePanel(c, stream: c.streams.elementAtOrNull(playback.streamIndex), compact: true)),
-              ],
-            ),
-          ),
+          Container(width: (w * 0.36).clamp(260.0, 340.0), color: card, child: _side(c)),
         ],
       );
     }
@@ -677,6 +649,71 @@ class _PlayerPageState extends State<PlayerPage> {
       ],
     );
   }
+
+  /// Name, My List, sources and the schedule in one column.
+  Widget _side(Channel c) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    c.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                  ),
+                  Text(
+                    channelSubtitle(c),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 12, color: text2),
+                  ),
+                ],
+              ),
+            ),
+            MyListButton(c, compact: !isTv, autofocus: isTv),
+          ],
+        ),
+      ),
+      if (c.streams.length > 1) _sources(c, dense: true),
+      const Divider(),
+      Expanded(child: SchedulePanel(c, stream: c.streams.elementAtOrNull(playback.streamIndex), compact: true)),
+    ],
+  );
+
+  /// TVs: what other screens show around the video, over its right side. Back closes it.
+  void _showTvPanel(BuildContext context) => showGeneralDialog<void>(
+    context: context,
+    barrierDismissible: true,
+    barrierLabel: 'Close',
+    barrierColor: Colors.transparent,
+    transitionDuration: motion(context, Durations.short4),
+    pageBuilder: (context, _, _) {
+      final size = MediaQuery.sizeOf(context);
+      return Align(
+        alignment: Alignment.centerRight,
+        child: Padding(
+          padding: EdgeInsets.symmetric(horizontal: size.width * 0.05, vertical: size.height * 0.05),
+          child: Material(
+            color: card,
+            clipBehavior: Clip.antiAlias,
+            borderRadius: BorderRadius.circular(radiusM),
+            child: SizedBox(
+              width: 400,
+              height: double.infinity,
+              child: ListenableBuilder(listenable: playback, builder: (_, _) => playback.channel == null ? const SizedBox.shrink() : _side(playback.channel!)),
+            ),
+          ),
+        ),
+      );
+    },
+  );
 
   Widget _video(BuildContext context, Channel c, {required bool canTheater}) {
     final chevron = MaterialCustomButton(
@@ -788,7 +825,8 @@ class _PlayerPageState extends State<PlayerPage> {
         for (final k in [LogicalKeyboardKey.channelDown, LogicalKeyboardKey.mediaTrackPrevious, LogicalKeyboardKey.pageDown]) SingleActivator(k): () => playback.step(-1),
         const SingleActivator(LogicalKeyboardKey.keyM): () => playback.player.setVolume(playback.player.state.volume > 0 ? 0 : 100),
         const SingleActivator(LogicalKeyboardKey.arrowUp): () => playback.player.setVolume(min(100, playback.player.state.volume + 5)),
-        const SingleActivator(LogicalKeyboardKey.arrowDown): () => playback.player.setVolume(max(0, playback.player.state.volume - 5)),
+        // a TV's volume is on its remote; Down brings up the schedule, sources and My List instead
+        const SingleActivator(LogicalKeyboardKey.arrowDown): () => isTv ? _showTvPanel(context) : playback.player.setVolume(max(0, playback.player.state.volume - 5)),
         const SingleActivator(LogicalKeyboardKey.keyF): () => _videoKey.currentState?.toggleFullscreen(),
         const SingleActivator(LogicalKeyboardKey.escape): () => _videoKey.currentState?.exitFullscreen(),
         const SingleActivator(LogicalKeyboardKey.keyT): () {
@@ -1026,16 +1064,17 @@ class _ChannelBannerState extends State<ChannelBanner> {
       child: AnimatedSwitcher(
         duration: motion(context, Durations.medium1),
         // gone, not just invisible: the bar would otherwise keep ticking under the picture
-        child: !_show
+        child: !_show || !(ModalRoute.of(context)?.isCurrent ?? true) // nor behind the panel or a sheet
             ? const SizedBox.shrink()
             : Align(
                 alignment: Alignment.bottomCenter,
                 child: DecoratedBox(
                   decoration: const BoxDecoration(
-                    gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Colors.transparent, Colors.black87]),
+                    gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Colors.transparent, Color(0xD9000000), Color(0xF2000000)], stops: [0, 0.35, 1]), // readable over any picture
                   ),
                   child: Padding(
-                    padding: const EdgeInsets.fromLTRB(24, 48, 24, 16),
+                    // the picture fills the screen; words stay out of the edge a TV may crop
+                    padding: EdgeInsets.fromLTRB(MediaQuery.sizeOf(context).width * 0.05, 48, MediaQuery.sizeOf(context).width * 0.05, MediaQuery.sizeOf(context).height * 0.05),
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1066,6 +1105,9 @@ class _ChannelBannerState extends State<ChannelBanner> {
                                 ],
                               ),
                             ),
+                            const Icon(Icons.keyboard_arrow_down, size: 20, color: text2),
+                            const SizedBox(width: 4),
+                            const Text('Schedule and My List', style: TextStyle(fontSize: 13, color: text)),
                           ],
                         ),
                         const SizedBox(height: 8),

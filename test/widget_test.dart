@@ -184,6 +184,22 @@ void main() {
     expect([for (final c in browseRows(unknown, null).single.channels) c.id], ['y', 'x']);
   });
 
+  test("Discover's rows start with well-known channels, and not all with the same ones", () {
+    Channel ch(String id, String cc, String lang, List<String> cats) => Channel(id: id, name: id, countryCode: cc, logo: 'https://l/$id.png', languages: [lang], categories: cats, streams: [StreamSource(url: 'https://s/$id')]);
+    final cat = of([
+      for (var i = 0; i < 8; i++) ch('a$i', 'US', 'English', ['News', if (i < 7) 'Movies']),
+      ch('bbc', 'UK', 'English', ['News']),
+      ch('cnn', 'US', 'English', ['News']),
+      ch('rai', 'IT', 'Italian', ['News']),
+    ]);
+    final rows = browseRows(cat, 'US', known: {'rai': 0, 'bbc': 1, 'cnn': 2}, exact: {'a5'});
+    List<String?> ids(int i) => [for (final c in rows[i].channels) c.id];
+    expect(ids(0).take(4), ['cnn', 'a5', 'a0', 'a1'], reason: 'the country: known, then from a big network, then A–Z');
+    expect(ids(1).take(4), ['bbc', 'a4', 'a6', 'a7'], reason: 'News: not what the row above starts with; its language before other famous ones');
+    expect(ids(1).toSet().length, 11, reason: 'nothing is lost');
+    expect(ids(1).length, 11);
+  });
+
   test("home country: most of the viewer's channels, else the device's region", () {
     final cat = of([for (final (i, cc) in ['PH', 'PH', 'US'].indexed) Channel(id: '$i', name: '$i', countryCode: cc)]);
     expect(homeCountry(cat, {'0', '1', '2'}, 'US'), 'PH');

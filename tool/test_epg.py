@@ -4,7 +4,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, os.path.dirname(__file__))
-from epg_channels import build  # noqa: E402
+from epg_channels import build, well_known  # noqa: E402
 from grab_report import report  # noqa: E402
 from split_epg import parse_time, publish, split  # noqa: E402
 import json  # noqa: E402
@@ -111,6 +111,11 @@ def test_versions():
     assert '"odd"' in text, "unknown time zones are kept"
 
 
+def test_well_known():
+    guides = [{"channel": c, "site": s} for c, n in (("Few.us", 2), ("Many.us", 5), ("Some.us", 3), ("Dead.us", 9)) for s in "abcdefghi"[:n]]
+    assert well_known(guides + guides, {"Few.us", "Many.us", "Some.us"}) == ["Many.us", "Some.us"]
+
+
 def test_publish():
     progs = [[100, 200, "Show"]]
     by_lang = {"ru": {"CN.us": progs, "CN.us~f-West": progs}, "en": {"CN.us": progs, "B.uk": progs, "Solo.us~plu-9": progs}}
@@ -142,11 +147,11 @@ def test_split():
   <programme channel="A.ph@HD" start="20261102090000 +0000" stop="20261102095900 +0000"><title>Over</title></programme>
   <programme channel="A.ph@HD" start="20261102100000 +0000" stop="20261102110000 +0000"><title>Now
  news </title></programme>
-  <programme channel="A.ph@HD" start="20261102110000 +0000" stop="20261102120000 +0000"><title>Next</title></programme>
+  <programme channel="A.ph@HD" start="20261102110000 +0000" stop="20261102120000 +0000"><title>Next</title><sub-title>Part 2</sub-title></programme>
   <programme channel="A.ph@SD" start="20261102100000 +0000" stop="20261102120000 +0000"><title>Thin feed</title></programme>
   <programme channel="A.ph@HD" start="20261105100000 +0000" stop="20261105110000 +0000"><title>Too far</title></programme>
   <programme channel="../evil" start="20261102100000 +0000" stop="20261102110000 +0000"><title>x</title></programme>
-  <programme channel="P.us" start="20261102100000 +0000" stop="20261102110000 +0000"><title>Real</title></programme>
+  <programme channel="P.us" start="20261102100000 +0000" stop="20261102110000 +0000"><title>Real: The End</title><sub-title>the end</sub-title></programme>
   <programme channel="P.us" start="20261102110000 +0000" stop="20261105110000 +0000"><title>P Channel</title></programme>
   <programme channel="Loop.us" start="20261102090000 +0000" stop="20261103090000 +0000"><title>All day</title></programme>
   <programme channel="B.us" start="bad" stop="20261102110000 +0000"><title>x</title></programme>
@@ -157,10 +162,10 @@ def test_split():
         out = split(f.name, now, hours=48)
     finally:
         os.unlink(f.name)
-    assert [p[2] for p in out.pop("P.us")] == ["Real"], "the block after the last real programme is filler"
+    assert [p[2] for p in out.pop("P.us")] == ["Real: The End"], "the block after the last real programme is filler"
     assert [p[2] for p in out.pop("Loop.us")] == ["All day"], "a channel's only programme stays"
     assert list(out) == ["A.ph"], out  # feeds merge to the channel id; unsafe/bad dropped
-    assert [p[2] for p in out["A.ph"]] == ["Now news", "Next"], out  # fullest feed, cleaned, finished/far dropped
+    assert [p[2] for p in out["A.ph"]] == ["Now news", "Next: Part 2"], out  # fullest feed, cleaned, finished/far dropped
 
 
 def test_report():
@@ -179,6 +184,7 @@ if __name__ == "__main__":
     test_build()
     test_languages()
     test_versions()
+    test_well_known()
     test_publish()
     test_split()
     print("ok")

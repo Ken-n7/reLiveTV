@@ -5,6 +5,7 @@ import 'catalog.dart';
 import 'layout.dart';
 import 'main.dart' show CardGrid, ChannelCard, Message, SettingsButton, SheetTitle, saved;
 import 'motion.dart';
+import 'schedule.dart' show ScheduleIndex, emptyIndex, schedules;
 import 'settings.dart' show recent;
 import 'theme.dart';
 
@@ -20,6 +21,7 @@ class DiscoverScreen extends StatefulWidget {
 
 class _DiscoverScreenState extends State<DiscoverScreen> {
   late List<BrowseRow> _rows = _buildRows();
+  ScheduleIndex _index = emptyIndex;
   final _search = TextEditingController();
   final _searchFocus = FocusNode();
   String? _country, _region, _language, _category;
@@ -31,6 +33,14 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
   void initState() {
     super.initState();
     HardwareKeyboard.instance.addHandler(_onKey);
+    schedules.index().then((i) {
+      if (mounted && i.known.isNotEmpty) {
+        setState(() {
+          _index = i;
+          _rows = _buildRows();
+        });
+      }
+    });
   }
 
   @override
@@ -52,7 +62,7 @@ class _DiscoverScreenState extends State<DiscoverScreen> {
 
   List<BrowseRow> _buildRows() {
     final region = WidgetsBinding.instance.platformDispatcher.locale.countryCode;
-    return browseRows(widget.cat, homeCountry(widget.cat, {...saved.value, ...recent.value}, region));
+    return browseRows(widget.cat, homeCountry(widget.cat, {...saved.value, ...recent.value}, region), known: _index.known, exact: {..._index.exact.keys});
   }
 
   void _refilter() => _results = _filtering

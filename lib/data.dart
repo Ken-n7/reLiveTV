@@ -185,7 +185,7 @@ class LogoCache {
       final dir = await open();
       final name = logoFileName(url);
       if (_ready[name] case final hit?) return hit;
-      final res = await httpClient.get(Uri.parse(url)).timeout(const Duration(seconds: 20));
+      final res = await _download(Uri.parse(url));
       final bytes = res.bodyBytes;
       if (res.statusCode == 429 || res.statusCode >= 500) throw const HttpException('busy'); // Wikimedia limits bursts
       if (res.statusCode != 200 || bytes.isEmpty || bytes.length > _maxBytes) return null;
@@ -203,6 +203,28 @@ class LogoCache {
     } catch (_) {
       _pending.remove(url); // offline or slow: worth another try when the card is next shown
       return null;
+    }
+  }
+
+  // Wikimedia has most well-known channels' logos and turns bursts away: two at a time there
+  final _lanes = [Future<void>.value(), Future<void>.value()];
+  var _lane = 0;
+
+  Future<http.Response> _download(Uri url) async {
+    if (!url.host.endsWith('wikimedia.org')) return httpClient.get(url).timeout(const Duration(seconds: 20));
+    final lane = _lane = (_lane + 1) % _lanes.length;
+    final before = _lanes[lane], done = Completer<void>();
+    _lanes[lane] = done.future;
+    await before;
+    try {
+      var res = await httpClient.get(url).timeout(const Duration(seconds: 20));
+      for (var wait = 1; res.statusCode == 429 && wait <= 4; wait *= 2) {
+        await Future<void>.delayed(Duration(seconds: wait));
+        res = await httpClient.get(url).timeout(const Duration(seconds: 20));
+      }
+      return res;
+    } finally {
+      done.complete();
     }
   }
 

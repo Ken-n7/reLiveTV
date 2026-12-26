@@ -190,13 +190,22 @@ def build(sites, streams, channels, blocklist, guides, feeds=()):
     return lines, order, own, exact
 
 
+def well_known(guides, order, least=3):
+    """Channels many listing sites carry, most first: the best sign there is of what people know."""
+    sites = {}
+    for e in guides:
+        if e.get("channel") in order:
+            sites.setdefault(e["channel"], set()).add(e.get("site"))
+    return sorted((c for c, s in sites.items() if len(s) >= least), key=lambda c: (-len(sites[c]), c))
+
+
 def main(sites_file, out, langs_out):
     sites = [l.strip() for l in open(sites_file) if l.strip() and not l.lstrip().startswith("#")]
-    lines, order, own, exact = build(sites, get("streams"), get("channels"), get("blocklist"), get("guides"), get("feeds"))
+    lines, order, own, exact = build(sites, streams := get("streams"), get("channels"), get("blocklist"), guides := get("guides"), get("feeds"))
     with open(out, "w", encoding="utf-8") as f:
         f.write('<?xml version="1.0" encoding="UTF-8"?>\n<channels>\n' + "\n".join(lines) + "\n</channels>\n")
     with open(langs_out, "w", encoding="utf-8") as f:
-        json.dump({"langs": order, "streams": own, "exact": exact}, f, separators=(",", ":"))
+        json.dump({"langs": order, "streams": own, "exact": exact, "known": well_known(guides, {s.get("channel") for s in streams})}, f, separators=(",", ":"))
     print(f"{len(order)} channels, {len(lines)} channel-language sources from {len(sites)} sites; "
           f"{sum(map(len, own.values()))} streams with their own, {len(exact)} channels matched exactly")
 

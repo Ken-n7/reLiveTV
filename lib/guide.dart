@@ -11,6 +11,7 @@ import 'main.dart' show LogoTile, Message, SettingsButton, saved;
 import 'platform.dart' show isTv;
 import 'player.dart' show openChannel;
 import 'schedule.dart';
+import 'schedule_view.dart' show clockTime;
 import 'settings.dart' show recent, recentlyFailed;
 import 'theme.dart';
 
@@ -96,7 +97,7 @@ class _GuideScreenState extends State<GuideScreen> {
   }
 
   Future<void> _findExact() async {
-    final ids = await schedules.exact();
+    final ids = (await schedules.index()).exact;
     if (!mounted || identical(ids, _exact)) return;
     setState(() {
       _exact = ids;
@@ -187,7 +188,7 @@ class _GuideScreenState extends State<GuideScreen> {
 }
 
 String _clock(BuildContext context, DateTime utc) =>
-    MaterialLocalizations.of(context).formatTimeOfDay(TimeOfDay.fromDateTime(utc.toLocal()), alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context));
+    clockTime(context, utc.toLocal());
 
 /// Phones: a grid would be too cramped, so each channel shows what's on and what's next.
 class _NowNextList extends StatelessWidget {
@@ -220,6 +221,7 @@ class _NowNextList extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
+                      if (now != null) Text(c.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: text2)), // a logo alone doesn't tell everyone
                       Text(
                         now?.title ?? c.name,
                         maxLines: 1,

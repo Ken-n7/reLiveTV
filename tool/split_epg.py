@@ -6,7 +6,8 @@ Reads guides_dir/<lang>.xml. Writes site_dir/schedules/:
   <id>.<lang>.json   the channel's listings in that language
   <id>.<stream>.json the listings of one stream, where they differ from the channel's
   <id>.json          the default language (first available in channel_langs.json order)
-  index.json         {"updated": ..., "channels": [ids], "exact": {id: language}}, exact = matched by the stream's own id
+  index.json         {"updated": ..., "channels": [ids], "exact": {id: language}}, exact = matched by the stream's own id,
+                     and "known": [ids, best known first]
 File format: {"id": "SMNI.ph", "updated": 1793600000, "lang": "en", "langs": ["en", "es"],
               "streams": {"plu-<Pluto id>" or "f-<feed>": "<file, as in <id>.<file>.json>"},
               "p": [[start, stop, "title"], ...]}
@@ -56,7 +57,9 @@ def split(guide_path, now, hours=48):
             continue
         source = el.get("channel") or ""
         start, stop = parse_time(el.get("start")), parse_time(el.get("stop"))
-        title = clean(el.findtext("title"), 120)
+        title, episode = clean(el.findtext("title"), 120), clean(el.findtext("sub-title"), 120)
+        if title and episode and episode.lower() not in title.lower():
+            title = clean(f"{title}: {episode}", 120)  # a day of one series is otherwise the same line over and over
         el.clear()
         if not title or start is None or stop is None or stop <= now or start > horizon or stop <= start:
             continue
@@ -120,7 +123,7 @@ def publish(by_lang, plan, out, now):
             if lang := own.get(f"{cid}~{f}"):
                 write(f"{cid}.{f}", {"id": cid, "updated": now, "lang": lang, "langs": [lang], "p": by_lang[lang][f"{cid}~{f}"]})
     exact = {c: order[c][0] for c in sorted(plan["exact"]) if c in by_lang.get(order[c][0], ())}
-    write("index", {"updated": now, "channels": sorted(channels), "exact": exact})
+    write("index", {"updated": now, "channels": sorted(channels), "exact": exact, "known": plan.get("known", [])})
     return len(channels)
 
 

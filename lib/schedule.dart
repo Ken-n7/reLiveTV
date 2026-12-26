@@ -94,6 +94,11 @@ set scheduleLang(String? v) => v == null ? prefs.remove('scheduleLang') : prefs.
 /// when this channel offers it and it isn't already the default.
 String? extraLanguage(ScheduleData def, String? preferred) => preferred != null && preferred != def.lang && def.langs.contains(preferred) ? preferred : null;
 
+/// Channels whose schedule was matched by the stream's own id, with its language; and the place of
+/// the best known channels, 0 the best known.
+typedef ScheduleIndex = ({Map<String, String> exact, Map<String, int> known});
+const ScheduleIndex emptyIndex = (exact: {}, known: {});
+
 final _plutoId = RegExp(r'//jmp2\.uk/plu-([0-9a-f]{24})\b');
 
 /// What a schedule file may call [s], best first: Pluto's id in the address, or the version it plays.
@@ -185,26 +190,36 @@ class ScheduleStore {
     return _keep(name, kept ?? ScheduleData.empty, kept == null ? const Duration(hours: 1) : _retry);
   }
 
-  Future<Map<String, String>>? _exact;
-  DateTime _exactAt = DateTime(0);
+  Future<ScheduleIndex>? _index;
+  DateTime _indexAt = DateTime(0);
 
-  /// Channels whose schedule was matched by the stream's own id, for the guide,
-  /// with its language. Empty when offline on a first launch.
-  Future<Map<String, String>> exact() {
-    if (_exact != null && DateTime.now().difference(_exactAt) < _recheck) return _exact!;
-    _exactAt = DateTime.now();
-    return _exact = _loadExact().then((ids) {
-      if (ids.isEmpty) _exact = null; // ask again next time
-      return ids;
+  /// What is known about all channels. Empty when offline on a first launch.
+  Future<ScheduleIndex> index() {
+    if (_index != null && DateTime.now().difference(_indexAt) < _recheck) return _index!;
+    _indexAt = DateTime.now();
+    return _index = _loadIndex().then((i) {
+      if (i.exact.isEmpty) _index = null; // ask again next time
+      return i;
     });
   }
 
-  Future<Map<String, String>> _loadExact() async {
-    Map<String, String> parse(String text) => {
-      if (jsonDecode(text) case {'exact': final Map ids})
-        for (final MapEntry(:key, :value) in ids.entries)
-          if (key is String && value is String) key: value,
-    };
+  Future<ScheduleIndex> _loadIndex() async {
+    ScheduleIndex parse(String text) {
+      final j = jsonDecode(text);
+      return (
+        exact: {
+          if (j case {'exact': final Map ids})
+            for (final MapEntry(:key, :value) in ids.entries)
+              if (key is String && value is String) key: value,
+        },
+        known: {
+          if (j case {'known': final List ids})
+            for (final (i, id) in ids.indexed)
+              if (id is String) id: i,
+        },
+      );
+    }
+
     final file = File('${(await _dir()).path}/index.json');
     try {
       final here = file.existsSync() ? file.readAsStringSync() : null;
@@ -212,14 +227,14 @@ class ScheduleStore {
       try {
         final res = await httpClient.get(Uri.parse('$scheduleBase/index.json')).timeout(const Duration(seconds: 10));
         if (res.statusCode == 200) {
-          final ids = parse(res.body);
+          final i = parse(res.body);
           file.writeAsStringSync(res.body);
-          return ids;
+          return i;
         }
       } catch (_) {}
-      return here == null ? const {} : parse(here);
+      return here == null ? emptyIndex : parse(here);
     } catch (_) {
-      return const {};
+      return emptyIndex;
     }
   }
 

@@ -49,7 +49,8 @@ void toggleSaved(Channel c) {
 class MyListButton extends StatelessWidget {
   final Channel c;
   final bool compact; // icon only, for tight spaces (phone held sideways)
-  const MyListButton(this.c, {super.key, this.compact = false});
+  final bool autofocus;
+  const MyListButton(this.c, {super.key, this.compact = false, this.autofocus = false});
   @override
   Widget build(BuildContext context) {
     return ValueListenableBuilder(
@@ -74,6 +75,7 @@ class MyListButton extends StatelessWidget {
           toggled: inList,
           label: label,
           child: FilledButton.icon(
+            autofocus: autofocus,
             style: FilledButton.styleFrom(backgroundColor: raised, foregroundColor: text),
             onPressed: () => toggleSaved(c),
             icon: icon,
@@ -99,6 +101,7 @@ Future<void> main() async {
   initPlatform();
   await detectTv();
   unawaited(schedules.cleanUp().then((_) {}, onError: (_) {})); // drop schedules that ran out
+  unawaited(schedules.index()); // Discover's order comes from it
   unawaited(logos.open().then((_) {}, onError: (_) {})); // know which logos are here before the first cards ask
   // quiet daily check for a newer release (never blocks or nags; failures are ignored)
   unawaited(updates.check(appVersion).then((_) {}, onError: (_) {}));
@@ -387,7 +390,6 @@ class LogoTile extends StatefulWidget {
 
 class _LogoTileState extends State<LogoTile> {
   LogoFile? _logo;
-  bool _none = false; // nothing to show: use the name
 
   @override
   void initState() {
@@ -404,14 +406,10 @@ class _LogoTileState extends State<LogoTile> {
   Future<void> _find() async {
     final url = widget.c.logo;
     _logo = url == null ? null : logos.known(url);
-    _none = url == null;
     if (url == null || _logo != null) return;
     final got = await logos.get(url);
     if (!mounted || widget.c.logo != url) return;
-    setState(() {
-      _logo = got;
-      _none = got == null;
-    });
+    setState(() => _logo = got);
   }
 
   @override
@@ -432,7 +430,7 @@ class _LogoTileState extends State<LogoTile> {
         padding: EdgeInsets.all(widget.pad),
         child: SizedBox.expand(
           child: logo == null
-              ? (_none ? name : null)
+              ? name // also while it loads
               : Image.file(
                   logo.file,
                   fit: BoxFit.contain,
@@ -748,8 +746,20 @@ class _TvFrame extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (!isTv) return child;
+    // the watch page fills the screen: only its picture reaches into the margin
+    return ValueListenableBuilder(
+      valueListenable: tvFullScreen,
+      builder: (context, full, _) => TweenAnimationBuilder(
+        tween: Tween(end: full ? 0.0 : 0.05),
+        duration: motion(context, full ? Durations.short4 : Duration.zero), // back at once: the page behind shows again
+        builder: (context, k, _) => _framed(context, k),
+      ),
+    );
+  }
+
+  Widget _framed(BuildContext context, double k) {
     final mq = MediaQuery.of(context);
-    final margin = EdgeInsets.symmetric(horizontal: mq.size.width * 0.05, vertical: mq.size.height * 0.05);
+    final margin = EdgeInsets.symmetric(horizontal: mq.size.width * k, vertical: mq.size.height * k);
     return ColoredBox(
       color: deep, // not black: the margin should read as part of the page
       child: Padding(

@@ -9,10 +9,13 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
+import 'package:media_kit_video/media_kit_video.dart';
+import 'package:tv_channels/catalog.dart';
 import 'package:tv_channels/guide.dart';
 import 'package:tv_channels/main.dart' as app;
 import 'package:tv_channels/platform.dart';
 import 'package:tv_channels/player.dart';
+import 'package:tv_channels/schedule_view.dart';
 
 Future<void> wait(WidgetTester t, int ms) async {
   for (var i = 0; i < ms ~/ 100; i++) {
@@ -83,8 +86,16 @@ void main() {
     for (var i = 0; i < 20 && focusedCard() == null; i++) {
       await key(t, LogicalKeyboardKey.arrowDown);
     }
+    expect(focusedCard(), isNotNull, reason: 'arrows reach the channel cards');
+    // the daily refresh brings a new list while the remote is on a card: it mustn't get lost
+    final cat = app.store.catalog.value!;
+    app.store.catalog.value = Catalog.fromJsonString(cat.toJsonString());
+    await wait(t, 600);
+    for (var i = 0; i < 6 && focusedCard() == null; i++) {
+      await key(t, LogicalKeyboardKey.arrowDown);
+    }
     final first = focusedCard();
-    expect(first, isNotNull, reason: 'arrows reach the channel cards');
+    expect(first, isNotNull, reason: 'the cards can still be reached after a refresh');
     await key(t, LogicalKeyboardKey.arrowRight);
     final second = focusedCard();
     expect(second, isNotNull, reason: 'right stays on cards');
@@ -164,6 +175,21 @@ void main() {
       await key(t, LogicalKeyboardKey.select);
       await wait(t, 600);
       expect(playback.player.state.playing, isTrue, reason: 'Select plays again');
+      expect(t.getSize(find.byType(Video)), const Size(1280, 720), reason: 'the picture fills the screen');
+      // Down: schedule, sources and My List beside the picture
+      await key(t, LogicalKeyboardKey.arrowDown);
+      await wait(t, 600);
+      expect(find.byType(SchedulePanel), findsOneWidget);
+      expect(FocusManager.instance.primaryFocus?.context?.findAncestorWidgetOfExactType<app.MyListButton>(), isNotNull, reason: 'the remote is on My List');
+      await shot(t, 'tv-panel');
+      navigatorKey.currentState!.pop(); // Back
+      await wait(t, 600);
+      expect(find.byType(SchedulePanel), findsNothing);
+      expect(find.byType(PlayerPage), findsOneWidget, reason: 'Back only closes the panel');
+      await key(t, LogicalKeyboardKey.arrowDown);
+      expect(find.byType(SchedulePanel), findsOneWidget, reason: 'and the remote works the player again');
+      navigatorKey.currentState!.pop();
+      await wait(t, 600);
     } else {
       // ignore: avoid_print
       print('SKIPPED play/pause check: stream did not start (${playback.status.name})');
